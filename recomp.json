@@ -1,0 +1,32 @@
+{
+  "name": "lol2",
+  "title": "Lands of Lore II",
+  "needs": "Lands of Lore II: Guardians of Destiny, the GOG release (English, DOS version 1.30) or the four original CDs with patch 1.30 (English or German)",
+  "recompVersion": "0.50-beta",
+  "recompRepo": "retro-gaming-tools/lol2-god-rust",
+  "recompCommand": "LOLG.DAT -CD .",
+  "recompPatches": [
+    "LOLG.DAT 1097a83 7407 9090",
+    "LOLG.DAT 1097a3d 8a2d9823190189b31205000084ed7409803dd623190100741b a00008fd7f90909090909089b3120500003a05d6231901771b",
+    "LOLG.DAT 1097a6a b818000000 b810000000"
+  ],
+  "recompFiles": {
+    "LOLG.DAT": "b27a35341c6e877e40b1540b6482748e7a750c605fefe6452431b18a5d766775"
+  },
+  "recompVersionNames": {
+    "LOLG.DAT": "GOG release, patch 1.30 (English)"
+  },
+  "launcherTheme": {
+    "style": "plain",
+    "background": "1c0a0c",
+    "panel": "2e1216",
+    "selected": "6a1c20",
+    "border": "d9a840",
+    "text": "ecdcb8",
+    "value": "f0c860",
+    "good": "a8e060",
+    "bad": "ff5a40",
+    "dim": "8a7458",
+    "warning": "f0c040"
+  }
+}

@@ -1,0 +1,205 @@
+//! The PC's hardware, for recompiled DOS programs: the timer chip, the
+//! interrupt controller and the keyboard.
+//!
+//! A DOS game hooks the timer interrupt (8) and the keyboard interrupt (9)
+//! and programs the timer's rate itself. Translated code can't be interrupted
+//! in the middle, so the runtime runs those handlers at safe points, the
+//! backward jumps of the game's loops (see `Cpu::poll`), as often as the
+//! hardware would have: the timer at the rate the game set, the keyboard once
+//! for each key that went down or up, with its scan code on port 0x60.
+//!
+//! The same safe points pump the window's input, the sound and the picture,
+//! which a Windows program's message loop does for it.
+
+use crate::cpu::Cpu;
+use std::collections::VecDeque;
+use std::time::{Duration, Instant};
+
+/// The timer chip's clock.
+const PIT_HZ: f64 = 1_193_182.0;
+/// The BIOS's tick count, which DOS's clock reads.
+const BIOS_TICKS: u32 = 0x46c;
+/// The BIOS's rate: the timer's slowest, 65536 counts.
+const BIOS_PERIOD: Duration = Duration::from_nanos(54_925_400);
+/// How far behind the timer may fall before it skips ahead, after a pause.
+const FURTHEST_BEHIND: Duration = Duration::from_millis(250);
+const TIMER_VECTOR: u8 = 8;
+const KEYBOARD_VECTOR: u8 = 9;
+const TIMER_IRQ: u8 = 1;
+const KEYBOARD_IRQ: u8 = 2;
+
+pub struct Pc {
+    /// The timer's count for channel 0, and the low byte of one being written.
+    divisor: u32,
+    low_byte: Option<u8>,
+    next_tick: Instant,
+    next_bios_tick: Instant,
+    /// The interrupt controller's mask: a set bit holds that line back.
+    mask: u8,
+    /// Scan codes waiting for the keyboard interrupt, and the one on port 0x60.
+    keys: VecDeque<u8>,
+    scancode: u8,
+    /// A handler is running; another can't start until it ends.
+    in_interrupt: bool,
+}
+
+impl Default for Pc {
+    fn default() -> Pc {
+        Pc {
+            divisor: 65536,
+            low_byte: None,
+            next_tick: Instant::now(),
+            next_bios_tick: Instant::now(),
+            mask: 0,
+            keys: VecDeque::new(),
+            scancode: 0,
+            in_interrupt: false,
+        }
+    }
+}
+
+impl Pc {
+    fn period(&self) -> Duration {
+        Duration::from_secs_f64(self.divisor.max(1) as f64 / PIT_HZ)
+    }
+}
+
+/// A port this module answers, read: `None` for the others.
+pub fn read(cpu: &mut Cpu, port: u16) -> Option<u32> {
+    let pc = &mut cpu.host.pc;
+    Some(match port {
+        0x60 => pc.scancode as u32,
+        // The keyboard controller's status: a byte waits when one does.
+        0x64 => u32::from(!pc.keys.is_empty()),
+        0x61 => 0x20,
+        0x21 => pc.mask as u32,
+        0x20 | 0xa0 | 0xa1 => 0,
+        // The timer's count: near enough, from the time since the last tick.
+        0x40 => {
+            let left = pc.next_tick.saturating_duration_since(Instant::now()).as_secs_f64() * PIT_HZ;
+            (left as u32) & 0xff
+        }
+        _ => return None,
+    })
+}
+
+/// A port this module answers, written: false for the others.
+pub fn write(cpu: &mut Cpu, port: u16, value: u32) -> bool {
+    let pc = &mut cpu.host.pc;
+    match port {
+        // The timer's control word: a new count for channel 0 follows, low
+        // byte first.
+        0x43 => {
+            if value >> 6 == 0 {
+                pc.low_byte = None;
+            }
+        }
+        0x40 => match pc.low_byte.take() {
+            None => pc.low_byte = Some(value as u8),
+            Some(low) => {
+                let count = (value & 0xff) << 8 | low as u32;
+                pc.divisor = if count == 0 { 65536 } else { count };
+                println!("timer: the program set the PIT count to {} ({:.1} ticks a second)", pc.divisor, PIT_HZ / pc.divisor as f64);
+                pc.next_tick = Instant::now() + pc.period();
+            }
+        },
+        0x21 => pc.mask = value as u8,
+        // End of interrupt, and the second controller: nothing to do.
+        0x20 | 0xa0 | 0xa1 | 0x61 | 0x42 => {}
+        _ => return false,
+    }
+    true
+}
+
+/// Queues a key for the keyboard interrupt, from its DirectInput code: the
+/// scan code, with 0x80 for keys that send 0xE0 first. A release sets the
+/// top bit of the code.
+pub fn key(cpu: &mut Cpu, code: usize, down: bool) {
+    const EXTENDED: usize = 0x80;
+    if code & EXTENDED != 0 {
+        cpu.host.pc.keys.push_back(0xe0);
+    }
+    let release = if down { 0 } else { 0x80 };
+    cpu.host.pc.keys.push_back((code & 0x7f) as u8 | release);
+}
+
+/// Calls the program's handler for an interrupt, as the processor would:
+/// the flags, the code selector and a return address on its stack, and the
+/// handler's `iretd` takes them off. Registers come back as they were.
+fn call_handler(cpu: &mut Cpu, vector: u8) -> bool {
+    let Some(&(_, offset)) = cpu.host.dos.vectors.get(&vector) else { return false };
+    if offset == 0 {
+        return false;
+    }
+    let saved = super::timers::Registers::of(cpu);
+    let flags = cpu.flags();
+    cpu.push(flags);
+    cpu.push(super::dos::FLAT as u32);
+    cpu.push(0);
+    cpu.df = false;
+    cpu.call(offset);
+    saved.restore(cpu);
+    true
+}
+
+/// Runs the hardware's part: called at the program's safe points, about once
+/// a millisecond. Interrupts don't nest, as the processor holds them back
+/// while one is handled.
+pub fn service(cpu: &mut Cpu) {
+    if cpu.host.pc.in_interrupt {
+        return;
+    }
+    cpu.host.pc.in_interrupt = true;
+    // A DOS program has no message loop, so scripted steps and the
+    // controller are served here, as `PeekMessage` serves them for Windows.
+    super::script::advance(cpu);
+    super::gamepad::advance(cpu);
+    super::video::pump(cpu);
+    super::audio::pump(cpu);
+    let now = Instant::now();
+
+    // The BIOS clock, which DOS's time and some games read.
+    while cpu.host.pc.next_bios_tick <= now {
+        cpu.host.pc.next_bios_tick += BIOS_PERIOD;
+        let ticks = cpu.r32(BIOS_TICKS).wrapping_add(1);
+        cpu.w32(BIOS_TICKS, ticks);
+    }
+
+    // The keyboard: one scan code per interrupt.
+    if cpu.host.pc.mask & KEYBOARD_IRQ == 0 {
+        if let Some(code) = cpu.host.pc.keys.pop_front() {
+            cpu.host.pc.scancode = code;
+            call_handler(cpu, KEYBOARD_VECTOR);
+        }
+    }
+
+    // The mouse driver's calls to the program's handler.
+    super::dos::mouse_events(cpu);
+
+    // The timer, as often as its count says.
+    if cpu.host.pc.mask & TIMER_IRQ == 0 && cpu.host.dos.vectors.contains_key(&TIMER_VECTOR) {
+        let period = cpu.host.pc.period();
+        if now.saturating_duration_since(cpu.host.pc.next_tick) > FURTHEST_BEHIND {
+            cpu.host.pc.next_tick = now;
+        }
+        while cpu.host.pc.next_tick <= Instant::now() {
+            cpu.host.pc.next_tick += period;
+            call_handler(cpu, TIMER_VECTOR);
+        }
+    }
+    // The sound card's block ends, for a program that drives one.
+    super::soundcard::service(cpu);
+    cpu.host.pc.in_interrupt = false;
+}
+
+/// Whether the interrupt controller lets a line through (for the sound card).
+pub(crate) fn irq_open(cpu: &Cpu, irq: u8) -> bool {
+    irq >= 8 || cpu.host.pc.mask & (1 << irq) == 0
+}
+
+/// Calls the program's handler for a hardware line, as the controller would:
+/// lines 0 to 7 are vectors 8 to 0Fh, lines 8 to 15 are 70h to 77h.
+pub(crate) fn raise(cpu: &mut Cpu, irq: u8) -> bool {
+    let vector = if irq < 8 { 8 + irq } else { 0x70 + irq - 8 };
+    irq_open(cpu, irq) && call_handler(cpu, vector)
+}

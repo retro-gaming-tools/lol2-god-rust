@@ -1,0 +1,10 @@
+[package]
+name = "recomp-msaa"
+version = "0.1.0"
+edition = "2021"
+description = "Anti-aliasing (MSAA) for a recompiled game drawn with OpenGL, in one copy for every runtime: the sample counts, the hotkey's steps, and a multisampled copy of each buffer the game draws to, resolved before anything reads it."
+
+# Standard library only, so every runtime, its own copy or the shared one, can
+# use it offline without a new crate in the build image. OpenGL is reached
+# through the runtime's own SDL_GL_GetProcAddress, as the runtime does.
+[dependencies]

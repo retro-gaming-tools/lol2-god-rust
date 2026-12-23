@@ -1,0 +1,11 @@
+tab: Main
+title: LANDS OF LORE II
+tabs: Main, Graphics, Sound, Hotkeys, Advanced
+status: Found: GOG release, patch 1.30 (English), on disc
+theme: 6a2c22,1e090a,5c1214,e0ac48,f4d070,fff0cc,8af080,ffb692,bea892
+row: Choose folder... | 
+row: Choose a disc image or game file | 
+row: Start game | 
+row: Quit | 
+footer: Drop a disc image or folder here
+footer: Arrows/d-pad, Enter/A, Esc to quit

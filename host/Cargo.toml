@@ -1,0 +1,9 @@
+[package]
+name = "recomp-host"
+version = "0.1.0"
+edition = "2021"
+description = "What a player sees around a recompiled game, shared by every runtime: where settings and files go, the folders' names, the launcher's fonts and tabs. The rest of the launcher's code moves here step by step (docs/runtime-layers-plan.md)."
+
+# Standard library only, so every runtime, its own copy or the shared one, can
+# use it offline without a new crate in the build image.
+[dependencies]

@@ -1,0 +1,11 @@
+tab: Graphics
+row: Aspect ratio | < Auto >
+row: 3D resolution | < Display 1280 x 960 >
+row: Anti-aliasing | < Off >
+row: Display | < Window >
+row: Frame rate | < 60 >
+row: VSync | < Off >
+row: Start game | 
+row: Quit | 
+footer: The shape of your display
+footer: Arrows/d-pad, Enter/A, Esc: back

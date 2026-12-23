@@ -1,0 +1,370 @@
+//! The game's four CDs as image files (version 1.06, 1997), unpacked into one folder that the
+//! game runs from like GOG's, once patch 1.30 is in it (`rtpatch`).
+//!
+//! CD 1 has the game as its installer copies it, in `INSTALL`, and each CD has its levels at
+//! the top. The game looks for a level in `CD1` to `CD4` in turn, as in GOG's one folder `DAT`,
+//! so all levels go into `CD1` and the three archives several CDs have are there once.
+//! The player picks any one of the images; the others are looked for beside it.
+//! Nothing of the game is in this file.
+
+use super::disc::{self, Disc, Entry};
+use std::path::{Path, PathBuf};
+
+const COUNT: usize = 4;
+/// A file only that CD has, which tells which one an image is.
+const KEY_FILES: [&str; COUNT] = ["INSTALL/LOLG.DAT", "L4_HJ.MIX", "L8_SJ.MIX", "L20_BB.MIX"];
+/// The folder the levels go to, and the last CD's level, which shows that all are there.
+const LEVELS: &str = "CD1";
+const LAST_LEVEL: &str = KEY_FILES[COUNT - 1];
+/// Files in `INSTALL` only for the Windows 95 program, which the port doesn't run.
+const WINDOWS_ONLY: [&str; 4] = ["LOLG95.EXE", "LOLSETUP.EXE", "MSS32.DLL", "NOTES.ICO"];
+/// The installer's settings, which the game wants with a sound card it knows: the Sound Blaster
+/// the port plays (`soundcard`), and the music from the game's folder.
+const SETTINGS_FILE: &str = "LOLSETUP.INI";
+const SETTINGS: &str = "[Setup]\r\nComplete=1\r\n\r\n\
+    [DIGITAL]\r\nDeviceName=Sound Blaster 16\r\nDeviceDriver=56\r\nDeviceID=0xe018\r\nDevicePort=0x220\r\nDeviceIRQ=5\r\nDeviceDMA=5\r\n\r\n\
+    [MIDI]\r\nDeviceName=Sound Blaster 16\r\nDeviceDriver=56\r\nDeviceID=0xa009\r\nDevicePort=0x388\r\n\r\n\
+    [Processor]\r\nRAM=26\r\nCPU=486\r\n\r\n\
+    [Swap]\r\nSwap_Size=90000000\r\n\r\n\
+    [CDROM]\r\nRate=8228\r\nX=10\r\n\r\n\
+    [Destination]\r\nDir=.\r\nType=SCORES_FROM_HARDDRIVE_OPTION\r\nAmount=81208196\r\n";
+
+/// The images of all four CDs, the first CD first.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Set {
+    discs: Vec<PathBuf>,
+    /// The ending of the game's `LANGUAGE` file: `ENG` or `GER`.
+    language: String,
+}
+
+/// The ending of the `LANGUAGE.*` file among these names, which says the game's language.
+fn language_among<'a>(mut names: impl Iterator<Item = &'a str>) -> Option<String> {
+    names.find_map(|name| {
+        let (stem, ending) = name.rsplit('/').next()?.split_once('.')?;
+        stem.eq_ignore_ascii_case("LANGUAGE").then(|| ending.to_ascii_uppercase())
+    })
+}
+
+/// The language of a game folder, as the ending of its `LANGUAGE` file.
+pub fn language_in(folder: &Path) -> Option<String> {
+    let names: Vec<String> = std::fs::read_dir(folder).ok()?.flatten().map(|entry| entry.file_name().to_string_lossy().into_owned()).collect();
+    language_among(names.iter().map(String::as_str))
+}
+
+/// What players know the CD version by, for the launcher.
+pub fn version_name(folder: &Path) -> &'static str {
+    match language_in(folder).as_deref() {
+        Some("ENG") => "CD 1.30 (English)",
+        Some("GER") => "CD 1.30 (German)",
+        _ => "CD version 1.30",
+    }
+}
+
+fn files_on(image: &Path) -> Vec<Entry> {
+    Disc::open(image).map(|mut disc| disc.files()).unwrap_or_default()
+}
+
+/// Which of the game's CDs has these files, counted from 0.
+fn number_of(files: &[Entry]) -> Option<usize> {
+    KEY_FILES.iter().position(|key| files.iter().any(|entry| entry.path.eq_ignore_ascii_case(key)))
+}
+
+fn number(image: &Path) -> Option<usize> {
+    number_of(&files_on(image))
+}
+
+/// The image files in a folder, in name order.
+fn images_in(folder: &Path) -> Vec<PathBuf> {
+    let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    // Only files: `is_image` also takes a drive, and `/dev` is one's folder.
+    let mut images: Vec<PathBuf> = entries.map(|entry| entry.path()).filter(|path| path.is_file() && disc::is_image(path)).collect();
+    images.sort();
+    images
+}
+
+/// One of the game's CDs among the images in a folder, the first CD if it's there.
+pub fn image_in(folder: &Path) -> Option<PathBuf> {
+    let numbered: Vec<(usize, PathBuf)> = images_in(folder).into_iter().filter_map(|image| Some((number(&image)?, image))).collect();
+    numbered.into_iter().min_by_key(|(number, _)| *number).map(|(_, image)| image)
+}
+
+/// How unlike two images' names are: another ending counts most, then the characters between
+/// the start and the end they share. A folder may hold several sets, such as `LOLG_CD1.ISO` to
+/// `LOLG_CD4.ISO`, `LOLG_CD1of4.iso` to `LOLG_CD4of4.iso` and `LLGD1.BIN` to `LLGD4.BIN`.
+fn unlikeness(one: &Path, other: &Path) -> (bool, usize) {
+    let name = |path: &Path| path.file_name().unwrap_or_default().to_string_lossy().to_lowercase();
+    let ending = |path: &Path| path.extension().unwrap_or_default().to_string_lossy().to_lowercase();
+    let (a, b) = (name(one), name(other));
+    let start = a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count();
+    let end = a.chars().rev().zip(b.chars().rev()).take_while(|(a, b)| a == b).count();
+    (ending(one) != ending(other), a.chars().count().max(b.chars().count()).saturating_sub(start + end))
+}
+
+/// The set an image belongs to, or which CDs of it aren't beside it. None for an image of
+/// something else.
+pub fn set_of(image: &Path) -> Option<Result<Set, String>> {
+    let picked = number(image)?;
+    let mut discs: Vec<Option<PathBuf>> = vec![None; COUNT];
+    discs[picked] = Some(image.to_path_buf());
+    let mut others = if disc::is_drive(image) { Vec::new() } else { images_in(image.parent().unwrap_or(Path::new("."))) };
+    others.sort_by_key(|other| unlikeness(image, other));
+    for other in others {
+        if discs.iter().all(Option::is_some) {
+            break;
+        }
+        if let Some(place) = number(&other).map(|number| &mut discs[number]).filter(|place| place.is_none()) {
+            *place = Some(other);
+        }
+    }
+    let missing: Vec<String> = (0..COUNT).filter(|&number| discs[number].is_none()).map(|number| format!("CD {}", number + 1)).collect();
+    if !missing.is_empty() {
+        return Some(Err(format!("This is CD {} of the game's four. Not found beside it: {}.\n\nPut the images of all four CDs in one folder and choose any of them.", picked + 1, missing.join(", "))));
+    }
+    let discs: Vec<PathBuf> = discs.into_iter().flatten().collect();
+    let first = files_on(&discs[0]);
+    let language = language_among(first.iter().map(|entry| entry.path.as_str())).unwrap_or_default();
+    Some(Ok(Set { discs, language }))
+}
+
+/// Whether a folder is this set's copy: the game in its language, with the last CD's level.
+fn is_copy(folder: &Path, set: &Set) -> bool {
+    folder.join(LEVELS).join(LAST_LEVEL).is_file() && language_in(folder).unwrap_or_default() == set.language
+}
+
+/// Where a set is unpacked under `base`, and whether it is there already: the port's own folder,
+/// or one named after the language when that one holds something else.
+pub fn place(base: &Path, own: &str, set: &Set) -> (PathBuf, bool) {
+    let named = match set.language.as_str() {
+        "ENG" => format!("{own}-english-cd"),
+        "GER" => format!("{own}-german-cd"),
+        _ => format!("{own}-cd"),
+    };
+    let (plain, named) = (base.join(own), base.join(named));
+    if let Some(copy) = [&plain, &named].into_iter().find(|folder| is_copy(folder, set)) {
+        return (copy.clone(), true);
+    }
+    (if plain.exists() { named } else { plain }, false)
+}
+
+/// Where a file of a CD goes in the game folder, if the game needs it.
+fn place_of(path: &str) -> Option<String> {
+    let path = path.to_ascii_uppercase();
+    match path.split_once('/') {
+        None => path.ends_with(".MIX").then(|| format!("{LEVELS}/{path}")),
+        Some(("INSTALL", name)) => (!name.contains('/') && !WINDOWS_ONLY.contains(&name)).then(|| name.to_string()),
+        Some(("SETUP", name)) => name.starts_with("LANGUAGE.").then(|| name.to_string()),
+        _ => None,
+    }
+}
+
+/// Unpacks a set into `target`. It's made under another name first, so that a copy that was
+/// interrupted is never taken for the game. `progress` gets the bytes written and the total.
+pub fn unpack(set: &Set, target: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
+    let mut name = target.file_name().unwrap_or_default().to_os_string();
+    name.push(".unpacking");
+    let partial = target.with_file_name(name);
+    let _ = std::fs::remove_dir_all(&partial);
+    let done = unpack_into(set, &partial, progress)
+        .and_then(|_| std::fs::rename(&partial, target).map_err(|error| format!("{}: {error}", target.display())));
+    if done.is_err() {
+        // Two gigabytes nobody could use, most likely on a full disk.
+        let _ = std::fs::remove_dir_all(&partial);
+    }
+    done
+}
+
+fn unpack_into(set: &Set, folder: &Path, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
+    let failed = |error: std::io::Error| format!("The CDs couldn't be unpacked into {}: {error}", folder.display());
+    let mut taken: Vec<(Disc, Vec<(Entry, String)>)> = Vec::new();
+    for image in &set.discs {
+        let mut disc = Disc::open(image)?;
+        let mut files: Vec<(Entry, String)> = Vec::new();
+        for entry in disc.files() {
+            let Some(place) = place_of(&entry.path) else { continue };
+            let known = |files: &[(Entry, String)]| files.iter().any(|(_, other)| *other == place);
+            if !known(&files) && !taken.iter().any(|(_, files)| known(files)) {
+                files.push((entry, place));
+            }
+        }
+        taken.push((disc, files));
+    }
+    let total: u64 = taken.iter().flat_map(|(_, files)| files).map(|(entry, _)| entry.size).sum();
+    let mut written = 0;
+    std::fs::create_dir_all(folder.join(LEVELS)).map_err(failed)?;
+    // The installer makes it, and the game can't write its saves without.
+    std::fs::create_dir_all(folder.join("SAVEGAME")).map_err(failed)?;
+    std::fs::write(folder.join(SETTINGS_FILE), SETTINGS).map_err(failed)?;
+    for ((mut disc, files), image) in taken.into_iter().zip(&set.discs) {
+        for (entry, place) in files {
+            let data = disc.read(&entry).map_err(|error| format!("{} ends early or can't be read at {}: {error}", image.display(), entry.path))?;
+            std::fs::write(folder.join(place), data).map_err(failed)?;
+            written += entry.size;
+            progress(written, total);
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+
+    /// A small ISO 9660 image with these files, each in the top folder or in a folder of it.
+    pub(crate) fn iso(files: &[(&str, &str)]) -> Vec<u8> {
+        const SECTOR: usize = 2048;
+        const ROOT: usize = 18;
+        fn record(name: &[u8], sector: usize, size: usize, flags: u8) -> Vec<u8> {
+            let mut record = vec![0u8; (33 + name.len() + 1) & !1];
+            record[0] = record.len() as u8;
+            record[2..6].copy_from_slice(&(sector as u32).to_le_bytes());
+            record[10..14].copy_from_slice(&(size as u32).to_le_bytes());
+            record[25] = flags;
+            record[32] = name.len() as u8;
+            record[33..33 + name.len()].copy_from_slice(name);
+            record
+        }
+        let mut folders: Vec<&str> = files.iter().filter_map(|(path, _)| Some(path.split_once('/')?.0)).collect();
+        folders.sort();
+        folders.dedup();
+        // The root, a sector for each folder, then a sector for each file.
+        let first_file = ROOT + 1 + folders.len();
+        let mut image = vec![0u8; (first_file + files.len()) * SECTOR];
+        image[16 * SECTOR + 1..16 * SECTOR + 6].copy_from_slice(b"CD001");
+        let top = record(&[0], ROOT, SECTOR, 2);
+        image[16 * SECTOR + 156..16 * SECTOR + 156 + top.len()].copy_from_slice(&top);
+        let mut ends: Vec<usize> = (0..=folders.len()).map(|n| (ROOT + n) * SECTOR).collect();
+        let mut put = |image: &mut Vec<u8>, folder: usize, entry: Vec<u8>| {
+            image[ends[folder]..ends[folder] + entry.len()].copy_from_slice(&entry);
+            ends[folder] += entry.len();
+        };
+        for (n, folder) in folders.iter().enumerate() {
+            put(&mut image, 0, record(folder.as_bytes(), ROOT + 1 + n, SECTOR, 2));
+        }
+        for (n, (path, contents)) in files.iter().enumerate() {
+            let (folder, name) = path.split_once('/').map_or((0, *path), |(folder, name)| (1 + folders.iter().position(|other| *other == folder).unwrap(), name));
+            put(&mut image, folder, record(format!("{name};1").as_bytes(), first_file + n, contents.len(), 0));
+            let at = (first_file + n) * SECTOR;
+            image[at..at + contents.len()].copy_from_slice(contents.as_bytes());
+        }
+        image
+    }
+
+    /// The four CDs in small, with this program and language, as files named by `name`.
+    pub(crate) fn write_set(folder: &Path, program: &str, language: &str, name: &dyn Fn(usize) -> String) -> Vec<PathBuf> {
+        std::fs::create_dir_all(folder).unwrap();
+        let language = format!("SETUP/LANGUAGE.{language}");
+        let discs: [Vec<(&str, &str)>; COUNT] = [
+            vec![("INSTALL/LOLG.DAT", program), ("INSTALL/LOLG95.EXE", "windows"), ("INSTALL/OPTIONS.INI", "options"), ("SETUP/SETUP.EXE", "setup"), (language.as_str(), "\r\n"), ("GLOBAL.MIX", "global"), ("L1_DC.MIX", "level 1"), ("SETUP.EXE", "setup")],
+            vec![("GLOBAL.MIX", "global"), ("L4_HJ.MIX", "level 4")],
+            vec![("GLOBAL.MIX", "global"), ("L8_SJ.MIX", "level 8")],
+            vec![("GLOBAL.MIX", "global"), ("L20_BB.MIX", "level 20")],
+        ];
+        discs.iter().enumerate().map(|(n, files)| {
+            let path = folder.join(name(n + 1));
+            std::fs::write(&path, iso(files)).unwrap();
+            path
+        }).collect()
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let folder = std::env::temp_dir().join(format!("cds-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        folder
+    }
+
+    fn all_files(folder: &Path) -> Vec<String> {
+        let names = |folder: &Path| -> Vec<(String, bool)> { std::fs::read_dir(folder).unwrap().flatten().map(|entry| (entry.file_name().to_string_lossy().into_owned(), entry.path().is_dir())).collect() };
+        let mut all = Vec::new();
+        for (name, is_folder) in names(folder) {
+            if is_folder {
+                all.extend(names(&folder.join(&name)).into_iter().map(|(file, _)| format!("{name}/{file}")));
+            } else {
+                all.push(name);
+            }
+        }
+        all.sort();
+        all
+    }
+
+    #[test]
+    fn four_cds_become_one_game_folder() {
+        let folder = scratch("one-folder");
+        let discs = write_set(&folder.join("discs"), "old program", "GER", &|n| format!("LOLG_CD{n}.ISO"));
+        // Any of the four stands for the set.
+        let set = set_of(&discs[2]).unwrap().unwrap();
+        assert_eq!((&set.discs, set.language.as_str()), (&discs, "GER"));
+        let target = folder.join("game");
+        let mut last = (0, 0);
+        unpack(&set, &target, &mut |written, total| last = (written, total)).unwrap();
+        assert!(last.0 == last.1 && last.1 > 0);
+        assert_eq!(all_files(&target), ["CD1/GLOBAL.MIX", "CD1/L1_DC.MIX", "CD1/L20_BB.MIX", "CD1/L4_HJ.MIX", "CD1/L8_SJ.MIX", "LANGUAGE.GER", "LOLG.DAT", "LOLSETUP.INI", "OPTIONS.INI"]);
+        assert!(target.join("SAVEGAME").is_dir());
+        assert_eq!(std::fs::read(target.join("CD1/L20_BB.MIX")).unwrap(), b"level 20");
+        assert_eq!(version_name(&target), "CD 1.30 (German)");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_missing_cd_is_named() {
+        let folder = scratch("missing");
+        let discs = write_set(&folder, "old program", "ENG", &|n| format!("cd{n}.iso"));
+        std::fs::remove_file(&discs[1]).unwrap();
+        std::fs::remove_file(&discs[3]).unwrap();
+        let problem = set_of(&discs[0]).unwrap().unwrap_err();
+        assert!(problem.contains("CD 1 of") && problem.contains("beside it: CD 2, CD 4."), "{problem}");
+        // Another game's disc is none of these.
+        std::fs::write(folder.join("other.iso"), iso(&[("OTHER.EXE", "other")])).unwrap();
+        assert!(set_of(&folder.join("other.iso")).is_none());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn two_sets_in_a_folder_stay_apart() {
+        let folder = scratch("two-sets");
+        let isos = write_set(&folder, "english", "ENG", &|n| format!("LOLG_CD{n}of4.iso"));
+        let german = write_set(&folder, "german", "GER", &|n| format!("LOLG_CD{n}.ISO"));
+        let bins = write_set(&folder, "english too", "ENG", &|n| format!("LLGD{n}.BIN"));
+        for discs in [&isos, &german, &bins] {
+            for disc in discs {
+                assert_eq!(&set_of(disc).unwrap().unwrap().discs, discs, "from {}", disc.display());
+            }
+        }
+        // A folder picked as a whole gives a first CD.
+        assert_eq!(image_in(&folder), Some(bins[0].clone()));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn each_language_has_its_own_copy() {
+        let base = scratch("languages");
+        let set = |language: &str| Set { discs: Vec::new(), language: language.to_string() };
+        let (english, german) = (set("ENG"), set("GER"));
+        let copy = |folder: &Path, language: &str| {
+            std::fs::create_dir_all(folder.join(LEVELS)).unwrap();
+            std::fs::write(folder.join(LEVELS).join(LAST_LEVEL), "").unwrap();
+            std::fs::write(folder.join(format!("LANGUAGE.{language}")), "").unwrap();
+        };
+        let (plain, named) = (base.join("own"), base.join("own-german-cd"));
+        assert_eq!(place(&base, "own", &english), (plain.clone(), false));
+        copy(&plain, "ENG");
+        assert_eq!(place(&base, "own", &english), (plain, true));
+        assert_eq!(place(&base, "own", &german), (named.clone(), false));
+        copy(&named, "GER");
+        assert_eq!(place(&base, "own", &german), (named, true));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_cut_off_image_leaves_nothing_behind() {
+        let folder = scratch("cut-off");
+        let discs = write_set(&folder.join("discs"), "old program", "GER", &|n| format!("cd{n}.iso"));
+        let whole = std::fs::read(&discs[3]).unwrap();
+        std::fs::write(&discs[3], &whole[..whole.len() - 2048]).unwrap();
+        let set = set_of(&discs[0]).unwrap().unwrap();
+        assert!(unpack(&set, &folder.join("game"), &mut |_, _| {}).unwrap_err().contains("ends early"));
+        assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1, "only the discs");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

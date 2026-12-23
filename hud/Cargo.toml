@@ -1,0 +1,10 @@
+[package]
+name = "recomp-hud"
+version = "0.1.0"
+edition = "2021"
+description = "The frame counter and the notes over a recompiled game, in one copy for every runtime: a translucent card drawn with SDL's debug font into a surface at the window's resolution."
+
+# Standard library only, so every runtime, its own copy or the shared one, can
+# use it offline without a new crate in the build image. SDL is reached through
+# the runtime's own symbol loader, as the runtime does.
+[dependencies]
