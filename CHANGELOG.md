@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.51-beta (2026-12-26)
+
+- The French version is supported: images of the four French CDs with Westwood's French patch 1.30 (`ll2_130f.zip` or `LL2-130F.EXE`), which the launcher adds. Menus, movies and speech are in French.
+- *Add patch 1.30* also takes the patch packed as a `.7z`.
+- The launcher recognises the language of the CDs and of the patch by itself, and refuses a patch in another language than the game's.
+- Hardware acceleration is on from the first start with GOG's version, which comes with it off. The port turns it on once for each game folder, if your graphics card can draw it; after that the game's own option decides. If you played 0.50-beta, your setting stays as it was.
+- With the CD images of two languages in one folder and one CD missing, the launcher names the missing CD. It took the other language's CD before, which mixed the two games.
+- Going to another level no longer stops at the old picture for minutes on a slow or busy computer.
+
+Thanks to willow3100 for asking for the French version in issue #1.
+
 ## 0.50-beta (2026-12-23)
 
 The first public release.

@@ -1,5 +1,6 @@
 //! Replacements for the Windows functions a game imports.
 
+pub mod acceleration;
 pub mod aspect;
 pub mod audio;
 pub mod bnk;
@@ -39,6 +40,7 @@ pub mod ports;
 pub mod registry;
 pub mod rtpatch;
 pub mod script;
+mod sevenzip;
 pub mod timers;
 pub mod typing;
 mod user32;

@@ -161,6 +161,20 @@ pub fn chosen_anisotropy() -> f32 {
     std::env::var("RECOMP_ANISOTROPY").ok().and_then(|value| value.trim().parse::<f32>().ok()).unwrap_or(16.0).clamp(1.0, 16.0)
 }
 
+/// Whether this OpenGL draws on the processor, from its renderer's name.
+pub fn is_software(renderer: &str) -> bool {
+    let lower = renderer.to_lowercase();
+    ["llvmpipe", "softpipe", "swrast", "software"].iter().any(|name| lower.contains(name))
+}
+
+/// The anisotropy to use, of the one chosen and the most the driver offers: 1 (off) when it
+/// offers none, and on software OpenGL. Mesa's llvmpipe adds up every texel under a pixel, where
+/// a graphics card takes 16 samples at most, so one pixel can keep it busy for minutes (found in
+/// Incubation, 2026-12-23; here the `msaa-level` zone hung, 2026-12-26).
+fn anisotropy_level(chosen: f32, most: f32, software: bool) -> f32 {
+    if software || most < 1.0 { 1.0 } else { chosen.min(most) }
+}
+
 /// The chosen anisotropy, capped at what the driver offers. 1 (off) when the driver has none.
 static ANISOTROPY: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
 
@@ -221,7 +235,7 @@ impl Gl {
             let mut most = 0.0f32;
             (self.get_float)(MAX_TEXTURE_MAX_ANISOTROPY, &mut most);
             while (self.get_error)() != 0 {} // INVALID_ENUM when the driver lacks it.
-            let level = if most >= 1.0 { chosen_anisotropy().min(most) } else { 1.0 };
+            let level = anisotropy_level(chosen_anisotropy(), most, is_software(&self.string(RENDERER)));
             crate::runlog::line(&format!("anisotropic filtering {level}x (driver offers {most}x)"));
             level
         });
@@ -377,6 +391,17 @@ pub fn letterbox(window: (i32, i32), shape: (i32, i32)) -> (i32, i32, i32, i32) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn software_opengl_filters_without_anisotropy() {
+        assert!(is_software("llvmpipe (LLVM 15.0.6, 256 bits)"));
+        assert!(!is_software("AMD Radeon Graphics (radeonsi, renoir, LLVM 19.1.0, DRM 3.59)"));
+        assert_eq!(anisotropy_level(16.0, 16.0, true), 1.0);
+        assert_eq!(anisotropy_level(16.0, 16.0, false), 16.0);
+        assert_eq!(anisotropy_level(16.0, 8.0, false), 8.0);
+        assert_eq!(anisotropy_level(4.0, 16.0, false), 4.0);
+        assert_eq!(anisotropy_level(16.0, 0.0, false), 1.0);
+    }
 
     #[test]
     fn letterbox_keeps_the_shape_and_centres_it() {

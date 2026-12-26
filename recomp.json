@@ -1,8 +1,8 @@
 {
   "name": "lol2",
   "title": "Lands of Lore II",
-  "needs": "Lands of Lore II: Guardians of Destiny, the GOG release (English, DOS version 1.30) or the four original CDs with patch 1.30 (English or German)",
-  "recompVersion": "0.50-beta",
+  "needs": "Lands of Lore II: Guardians of Destiny, the GOG release (English, DOS version 1.30) or the four original CDs with patch 1.30 (English, French or German)",
+  "recompVersion": "0.51-beta",
   "recompRepo": "retro-gaming-tools/lol2-god-rust",
   "recompCommand": "LOLG.DAT -CD .",
   "recompPatches": [

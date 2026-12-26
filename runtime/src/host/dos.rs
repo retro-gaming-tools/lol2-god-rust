@@ -1514,6 +1514,7 @@ pub fn start(cpu: &mut Cpu, stack: u32, program: &str, arguments: &str) {
     if cpu.host.video.is_none() {
         cpu.host.video = super::video::Video::open(cpu.host.title, cpu.host.icon);
     }
+    super::acceleration::before_the_game(cpu);
 }
 
 fn set_al(cpu: &mut Cpu, value: u32) {

@@ -167,8 +167,7 @@ impl GlScreen {
             // Anti-aliasing's functions, from the same context (none: it stays off).
             recomp_msaa::load(address);
             let (renderer, version) = (gl.string(gl::RENDERER), gl.string(gl::VERSION));
-            let lower = renderer.to_lowercase();
-            if !forced && ["llvmpipe", "softpipe", "swrast", "software"].iter().any(|name| lower.contains(name)) {
+            if !forced && gl::is_software(&renderer) {
                 println!("OpenGL here is software ({renderer}), so the processor draws");
                 return None;
             }

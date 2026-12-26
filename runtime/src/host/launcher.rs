@@ -4,7 +4,7 @@
 //! 8x8 font, works with the mouse, the keyboard and a controller, and keeps the
 //! choices for next time.
 
-use crate::host::{aspect, disc, fm_music, frame_rate, hotkeys};
+use crate::host::{acceleration, aspect, disc, fm_music, frame_rate, hotkeys};
 use crate::host::video::{symbol, Event};
 use crate::loader::{self, Game, Settings};
 use crate::sys;
@@ -165,10 +165,12 @@ fn shift_held() -> bool {
     }
 }
 
-/// Reads the hotkeys from the saved settings, for every start, the launcher's or not.
+/// Reads the hotkeys, and the folders `host::acceleration` is done with, from the saved
+/// settings, for every start, the launcher's or not.
 pub fn load_hotkeys(game: &Game) {
     let beside = read_beside_program(game);
     let Some(text) = beside.or_else(|| settings_path(game).and_then(|path| std::fs::read_to_string(path).ok())) else { return };
+    acceleration::read_settings(&text);
     for line in text.lines() {
         if let Some((key, value)) = line.split_once('=') {
             hotkeys::read_setting(key.trim(), value);
@@ -654,7 +656,7 @@ fn message_panel(sdl: &Sdl, area: [f32; 4], chosen: bool) {
 const PATCH_FAILED: &str = "Adding patch 1.30 failed";
 /// The folder row's line for the CD version without its patch, and the page about it.
 const PATCH_NEEDED: &str = "Version 1.06: needs patch 1.30";
-const PATCH_NEEDED_TEXT: &str = "This is version 1.06 of the game, as it is on the CDs. The port runs version 1.30.\n\nChoose \"Add patch 1.30\" and pick the patch as you downloaded it: ll2_130e.zip for the English game, ll2_130g.zip for the German one, or the program in it (LL2-130E.EXE, LL2-130G.EXE). You can also drop the file on this window.\n\nThe program of 1.06 is kept as LOLG.DAT.106.";
+const PATCH_NEEDED_TEXT: &str = "This is version 1.06 of the game, as it is on the CDs. The port runs version 1.30.\n\nChoose \"Add patch 1.30\" and pick the patch as you downloaded it: ll2_130e.zip for the English game, ll2_130f.zip for the French one, ll2_130g.zip for the German one, or the program in it (LL2-130E.EXE, LL2-130F.EXE, LL2-130G.EXE). A .7z works too. You can also drop the file on this window.\n\nThe program of 1.06 is kept as LOLG.DAT.106.";
 /// What that page adds for the CDs' images.
 const PATCH_UNPACKS_TEXT: &str = "\n\nThe four CDs are first unpacked into one folder (about 2 GB). The images themselves aren't changed.";
 
@@ -722,7 +724,7 @@ fn folder_warning(game: &Game, folder: &str) -> Option<[String; 2]> {
     }
 }
 
-fn absolute(folder: &str) -> String {
+pub(crate) fn absolute(folder: &str) -> String {
     let full = std::fs::canonicalize(folder).map_or(folder.to_string(), |path| path.display().to_string());
     // Windows gives the long-path form, which nobody types.
     full.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(full)
@@ -881,6 +883,7 @@ fn save(game: &Game, settings: &Settings) {
     }
     text.push_str(&format!("crouch_toggle={}\n", settings.crouch_toggles as u8));
     text.push_str(&format!("skip_launcher={}\n", settings.skip_launcher as u8));
+    text.push_str(&acceleration::setting_line());
     text.push_str(&hotkeys::setting_lines());
     // The "Files kept" row moves the settings, and later logs and unpacked discs; this run's
     // log stays where it was opened.
@@ -993,7 +996,7 @@ fn patch_wanted(folder: &str) -> bool {
 const PATCH_LABEL: &str = "Add patch 1.30";
 const PATCH_ACTION: &str = "Choose file...";
 /// The two lines under the footer for that row.
-const PATCH_HINT: [&str; 2] = ["Pick or drop the zip or the .exe", "ll2_130e (English), ll2_130g (German)"];
+const PATCH_HINT: [&str; 2] = ["Pick or drop the zip or the .exe", "ll2_130e English, 130f French, 130g German"];
 
 /// `patch_wanted`'s last answer, and the folder it was for.
 static PATCH_WANTED: Mutex<Option<(String, bool)>> = Mutex::new(None);
@@ -1700,9 +1703,12 @@ pub fn show(game: &Game, mut settings: Settings) -> Outcome {
             note(&format!("picked {picked:?}"));
             let patch = super::rtpatch::patch_data(std::path::Path::new(&picked));
             failure = None;
-            if let Some(patch) = patch {
+            if let Some(patch) = patch.transpose() {
                 note("adding patch 1.30");
-                status = add_patch(&sdl, game, &settings.folder, &patch);
+                status = match patch {
+                    Ok(patch) => add_patch(&sdl, game, &settings.folder, &patch),
+                    Err(problem) => (problem, false),
+                };
                 if !status.1 {
                     failure = Some((PATCH_FAILED, std::mem::replace(&mut status.0, PATCH_FAILED.to_string())));
                     note(failure.as_ref().map_or("", |(_, problem)| problem));

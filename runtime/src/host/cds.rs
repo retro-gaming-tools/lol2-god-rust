@@ -33,7 +33,7 @@ const SETTINGS: &str = "[Setup]\r\nComplete=1\r\n\r\n\
 #[derive(Clone, Debug, PartialEq)]
 pub struct Set {
     discs: Vec<PathBuf>,
-    /// The ending of the game's `LANGUAGE` file: `ENG` or `GER`.
+    /// The ending of the game's `LANGUAGE` file, such as `ENG`.
     language: String,
 }
 
@@ -51,13 +51,20 @@ pub fn language_in(folder: &Path) -> Option<String> {
     language_among(names.iter().map(String::as_str))
 }
 
+/// The four `LANGUAGE` files the game's program looks for, with the version's name for the
+/// launcher and the language's in a folder's name (no Japanese CDs seen yet). A copy with any
+/// other is taken too: its folder has the ending, and the version's name no language.
+const LANGUAGES: [(&str, &str, &str); 4] = [
+    ("ENG", "CD 1.30 (English)", "english"),
+    ("FRE", "CD 1.30 (French)", "french"),
+    ("GER", "CD 1.30 (German)", "german"),
+    ("JAP", "CD 1.30 (Japanese)", "japanese"),
+];
+
 /// What players know the CD version by, for the launcher.
 pub fn version_name(folder: &Path) -> &'static str {
-    match language_in(folder).as_deref() {
-        Some("ENG") => "CD 1.30 (English)",
-        Some("GER") => "CD 1.30 (German)",
-        _ => "CD version 1.30",
-    }
+    let language = language_in(folder).unwrap_or_default();
+    LANGUAGES.iter().find(|(ending, ..)| *ending == language).map_or("CD version 1.30", |(_, name, _)| *name)
 }
 
 fn files_on(image: &Path) -> Vec<Entry> {
@@ -83,10 +90,39 @@ fn images_in(folder: &Path) -> Vec<PathBuf> {
     images
 }
 
-/// One of the game's CDs among the images in a folder, the first CD if it's there.
+/// One of the game's CDs among the images in a folder, the first CD if it's there, and that of
+/// a set with all four when there are several.
 pub fn image_in(folder: &Path) -> Option<PathBuf> {
     let numbered: Vec<(usize, PathBuf)> = images_in(folder).into_iter().filter_map(|image| Some((number(&image)?, image))).collect();
-    numbered.into_iter().min_by_key(|(number, _)| *number).map(|(_, image)| image)
+    let lowest = numbered.iter().map(|(number, _)| *number).min()?;
+    let mut first = numbered.into_iter().filter(|(number, _)| *number == lowest).map(|(_, image)| image).peekable();
+    let any = first.peek().cloned();
+    first.find(|image| matches!(set_of(image), Some(Ok(_)))).or(any)
+}
+
+/// An image of one of the game's CDs, with the files the game takes from it and their sizes:
+/// two copies of one release have the same, another language's differ on every CD (the user's
+/// English, French and German sets, 2026-12-25).
+struct Numbered {
+    image: PathBuf,
+    number: usize,
+    files: Vec<(String, u64)>,
+}
+
+fn numbered(image: PathBuf) -> Option<Numbered> {
+    let entries = files_on(&image);
+    let number = number_of(&entries)?;
+    let mut files: Vec<(String, u64)> = entries.iter().filter_map(|entry| Some((place_of(&entry.path)?, entry.size))).collect();
+    files.sort();
+    Some(Numbered { image, number, files })
+}
+
+/// Whether an image belongs to another set than the CDs chosen so far: its name is more like
+/// that of a different release's copy of one of them.
+fn of_another_set(image: &Numbered, chosen: &[Option<&Numbered>], all: &[Numbered]) -> bool {
+    chosen.iter().flatten().any(|disc| {
+        all.iter().any(|rival| rival.number == disc.number && rival.files != disc.files && unlikeness(&rival.image, &image.image) < unlikeness(&disc.image, &image.image))
+    })
 }
 
 /// How unlike two images' names are: another ending counts most, then the characters between
@@ -104,24 +140,30 @@ fn unlikeness(one: &Path, other: &Path) -> (bool, usize) {
 /// The set an image belongs to, or which CDs of it aren't beside it. None for an image of
 /// something else.
 pub fn set_of(image: &Path) -> Option<Result<Set, String>> {
-    let picked = number(image)?;
-    let mut discs: Vec<Option<PathBuf>> = vec![None; COUNT];
-    discs[picked] = Some(image.to_path_buf());
-    let mut others = if disc::is_drive(image) { Vec::new() } else { images_in(image.parent().unwrap_or(Path::new("."))) };
-    others.sort_by_key(|other| unlikeness(image, other));
-    for other in others {
-        if discs.iter().all(Option::is_some) {
-            break;
+    let picked = numbered(image.to_path_buf())?;
+    let beside = if disc::is_drive(image) { Vec::new() } else { images_in(image.parent().unwrap_or(Path::new("."))) };
+    let mut others: Vec<Numbered> = beside.into_iter().filter_map(numbered).collect();
+    others.sort_by_key(|other| unlikeness(image, &other.image));
+    let mut discs: Vec<Option<&Numbered>> = vec![None; COUNT];
+    discs[picked.number] = Some(&picked);
+    let mut foreign = false;
+    for other in &others {
+        if discs[other.number].is_some() {
+            continue;
         }
-        if let Some(place) = number(&other).map(|number| &mut discs[number]).filter(|place| place.is_none()) {
-            *place = Some(other);
+        // Filled from another language's set, the game would speak both (until 2026-12-25).
+        if of_another_set(other, &discs, &others) {
+            foreign = true;
+        } else {
+            discs[other.number] = Some(other);
         }
     }
     let missing: Vec<String> = (0..COUNT).filter(|&number| discs[number].is_none()).map(|number| format!("CD {}", number + 1)).collect();
     if !missing.is_empty() {
-        return Some(Err(format!("This is CD {} of the game's four. Not found beside it: {}.\n\nPut the images of all four CDs in one folder and choose any of them.", picked + 1, missing.join(", "))));
+        let why = if foreign { " What's there belongs to another set of the CDs, such as another language's." } else { "" };
+        return Some(Err(format!("This is CD {} of the game's four. Not found beside it: {}.{why}\n\nPut the images of all four CDs in one folder and choose any of them.", picked.number + 1, missing.join(", "))));
     }
-    let discs: Vec<PathBuf> = discs.into_iter().flatten().collect();
+    let discs: Vec<PathBuf> = discs.into_iter().flatten().map(|disc| disc.image.clone()).collect();
     let first = files_on(&discs[0]);
     let language = language_among(first.iter().map(|entry| entry.path.as_str())).unwrap_or_default();
     Some(Ok(Set { discs, language }))
@@ -135,11 +177,9 @@ fn is_copy(folder: &Path, set: &Set) -> bool {
 /// Where a set is unpacked under `base`, and whether it is there already: the port's own folder,
 /// or one named after the language when that one holds something else.
 pub fn place(base: &Path, own: &str, set: &Set) -> (PathBuf, bool) {
-    let named = match set.language.as_str() {
-        "ENG" => format!("{own}-english-cd"),
-        "GER" => format!("{own}-german-cd"),
-        _ => format!("{own}-cd"),
-    };
+    let known = LANGUAGES.iter().find(|(ending, ..)| *ending == set.language).map(|(.., language)| language.to_string());
+    let language = known.unwrap_or_else(|| set.language.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase());
+    let named = if language.is_empty() { format!("{own}-cd") } else { format!("{own}-{language}-cd") };
     let (plain, named) = (base.join(own), base.join(named));
     if let Some(copy) = [&plain, &named].into_iter().find(|folder| is_copy(folder, set)) {
         return (copy.clone(), true);
@@ -336,6 +376,65 @@ pub(crate) mod tests {
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
+    /// Another language's set: every CD has a file of another size.
+    fn write_other_language(folder: &Path, name: &dyn Fn(usize) -> String) -> Vec<PathBuf> {
+        let discs: [Vec<(&str, &str)>; COUNT] = [
+            vec![("INSTALL/LOLG.DAT", "old program"), ("SETUP/LANGUAGE.GER", "\r\n"), ("L1_DC.MIX", "Stufe eins")],
+            vec![("L4_HJ.MIX", "Stufe vier")],
+            vec![("L8_SJ.MIX", "Stufe acht")],
+            vec![("L20_BB.MIX", "Stufe zwanzig")],
+        ];
+        discs.iter().enumerate().map(|(n, files)| {
+            let path = folder.join(name(n + 1));
+            std::fs::write(&path, iso(files)).unwrap();
+            path
+        }).collect()
+    }
+
+    #[test]
+    fn a_missing_cd_isnt_taken_from_another_languages_set() {
+        let folder = scratch("no-mixing");
+        let english = write_set(&folder, "old program", "ENG", &|n| format!("LOLG_CD{n}of4.iso"));
+        let german = write_other_language(&folder, &|n| format!("LOLG_CD{n}.ISO"));
+        for gap in 0..COUNT {
+            let kept = std::fs::read(&english[gap]).unwrap();
+            std::fs::remove_file(&english[gap]).unwrap();
+            for picked in english.iter().filter(|image| **image != english[gap]) {
+                let problem = set_of(picked).unwrap().unwrap_err();
+                assert!(problem.contains(&format!("beside it: CD {}.", gap + 1)) && problem.contains("another set"), "{problem}");
+            }
+            // The other set is whole, and stands for the folder.
+            assert_eq!(set_of(&german[gap]).unwrap().unwrap().discs, german);
+            assert_eq!(image_in(&folder), Some(german[0].clone()));
+            std::fs::write(&english[gap], kept).unwrap();
+        }
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_whole_set_stands_for_a_folder_before_one_with_a_gap() {
+        let folder = scratch("whole-first");
+        let gap = write_set(&folder, "old program", "ENG", &|n| format!("A_CD{n}.iso"));
+        std::fs::remove_file(&gap[2]).unwrap();
+        let whole = write_other_language(&folder, &|n| format!("German disc {n}.iso"));
+        assert_eq!(image_in(&folder), Some(whole[0].clone()));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn another_copy_of_the_same_release_still_fills_a_gap() {
+        let folder = scratch("same-release");
+        let isos = write_set(&folder, "old program", "ENG", &|n| format!("LOLG_CD{n}of4.iso"));
+        let bins = write_set(&folder, "old program", "ENG", &|n| format!("LLGD{n}.BIN"));
+        std::fs::remove_file(&bins[2]).unwrap();
+        assert_eq!(set_of(&bins[0]).unwrap().unwrap().discs, [bins[0].clone(), bins[1].clone(), isos[2].clone(), bins[3].clone()]);
+        // A sheet picked for a CD whose others have none.
+        let cue = folder.join("LLGD1.cue");
+        std::fs::write(&cue, "FILE \"LLGD1.BIN\" BINARY\n  TRACK 01 MODE1/2048\n    INDEX 01 00:00:00\n").unwrap();
+        assert!(set_of(&cue).unwrap().is_ok());
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
     #[test]
     fn each_language_has_its_own_copy() {
         let base = scratch("languages");
@@ -353,7 +452,34 @@ pub(crate) mod tests {
         assert_eq!(place(&base, "own", &german), (named.clone(), false));
         copy(&named, "GER");
         assert_eq!(place(&base, "own", &german), (named, true));
+        let (french, third) = (set("FRE"), base.join("own-french-cd"));
+        assert_eq!(place(&base, "own", &french), (third.clone(), false));
+        copy(&third, "FRE");
+        assert_eq!(place(&base, "own", &french), (third, true));
+        // A language nobody has seen is one of its own, too, and so is a game without the file.
+        assert_eq!(place(&base, "own", &set("POL")), (base.join("own-pol-cd"), false));
+        assert_eq!(place(&base, "own", &set("../X")), (base.join("own-x-cd"), false));
+        assert_eq!(place(&base, "own", &set("")), (base.join("own-cd"), false));
+        copy(&base.join("own-pol-cd"), "POL");
+        assert_eq!(place(&base, "own", &set("POL")), (base.join("own-pol-cd"), true));
+        assert_eq!(version_name(&base.join("own-pol-cd")), "CD version 1.30");
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The French CDs as players have them: the fourth image is named unlike the others.
+    #[test]
+    fn the_french_cds_are_a_set() {
+        let folder = scratch("french");
+        let discs = write_set(&folder.join("discs"), "old program", "FRE", &|n| if n == 4 { "LOLG_CD4.iso".to_string() } else { format!("LOL2-{n}.iso") });
+        for disc in &discs {
+            let set = set_of(disc).unwrap().unwrap();
+            assert_eq!((&set.discs, set.language.as_str()), (&discs, "FRE"), "from {}", disc.display());
+        }
+        let target = folder.join("game");
+        unpack(&set_of(&discs[0]).unwrap().unwrap(), &target, &mut |_, _| {}).unwrap();
+        assert!(target.join("LANGUAGE.FRE").is_file());
+        assert_eq!(version_name(&target), "CD 1.30 (French)");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

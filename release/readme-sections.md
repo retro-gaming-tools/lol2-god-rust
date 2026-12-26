@@ -57,7 +57,9 @@ In the game, **F11** switches between fullscreen and a window, **F10** shows or 
 
 ### Hardware acceleration
 
-**Hardware acceleration is off in a fresh copy of GOG's version, and you switch it on in the game**, not in the launcher: *Options*, *Hardware Acceleration*, *Acceleration*: *On*. The game stores the choice when you load or save a game or start a new one, so it stays on from then on.
+**Hardware acceleration is on from the first start.** GOG's version comes with it off, so the port turns it on in the game's `OPTIONS.INI`, once for each game folder, if your graphics card can draw it. You change it in the game, not in the launcher: *Options*, *Hardware Acceleration*, *Acceleration*. The game stores the choice when you load or save a game or start a new one, and the port leaves it alone from then on.
+
+If you played 0.50-beta, your setting stays as it was.
 
 With it on, the game draws its 3D view, menus and movies through 3dfx's Glide, which the port draws on your graphics card: smooth textures, the launcher's *3D resolution* and *Anti-aliasing*. With it off, the game draws everything itself at its original resolution, with coarser, unfiltered textures, as GOG's version does.
 
@@ -68,8 +70,8 @@ The game came as a DOS and a Windows program. The port carries the DOS program, 
 | Version | Program | SHA-256 | Where it comes from |
 |---|---|---|---|
 | GOG release, patch 1.30 (English) | `LOLG.DAT` | `b27a3534…` | GOG's *Lands of Lore 1 + 2*, the folder of the second game |
-| CD 1.30 (English or German) | `LOLG.DAT` | `9aa18fe5…` | The original four CDs with patch 1.30 |
-| CD 1.06 (English or German) | `LOLG.DAT` | `102b962d…` | The original four CDs; the launcher adds patch 1.30 |
+| CD 1.30 (English, French or German) | `LOLG.DAT` | `9aa18fe5…` | The original four CDs with patch 1.30 |
+| CD 1.06 (English, French or German) | `LOLG.DAT` | `102b962d…` | The original four CDs; the launcher adds patch 1.30 |
 
 **In German:** the port also runs GOG's version with the [German Patch V3](https://www.compiware-forum.de/downloads/file/221-lands-of-lore-guardians-of-destiny-german-patch/) from CompiWare, which brings the German texts, voices and movies. It has its own installer and is made for GOG's version. Install it into GOG's folder, then choose that folder in the launcher. The patch isn't part of this port.
 
@@ -77,11 +79,11 @@ The Windows program isn't supported.
 
 ### The original CDs
 
-The CDs hold version 1.06, and the port runs 1.30, so you need images of all four CDs and Westwood's patch 1.30: `ll2_130e.zip` for the English game, `ll2_130g.zip` for the German one.
+The CDs hold version 1.06, and the port runs 1.30, so you need images of all four CDs and Westwood's patch 1.30: `ll2_130e.zip` for the English game, `ll2_130f.zip` for the French one, `ll2_130g.zip` for the German one.
 
-1. Put the images of all four CDs in one folder (`.iso`, or `.bin` with its `.cue`).
+1. Put the images of all four CDs in one folder (`.iso`, or `.bin` with its `.cue`). All four have to be of the same language: a missing CD isn't filled from another language's set.
 2. In the launcher, choose any one of them. It says *Version 1.06: needs patch 1.30*.
-3. Choose *Add patch 1.30* and pick the zip, or the `LL2-130E.EXE` or `LL2-130G.EXE` in it.
+3. Choose *Add patch 1.30* and pick the zip, or the `LL2-130E.EXE`, `LL2-130F.EXE` or `LL2-130G.EXE` in it. A `.7z` with the patch works too. The patch has to be in the game's language: the launcher compares its texts with the game's and refuses another language's.
 
 The port unpacks the four CDs into one folder beside the program, `lol2-rust-game`, which takes about 2 GB, and adds the patch there. The images aren't changed. Your saved games are in `SAVEGAME` in that folder.
 

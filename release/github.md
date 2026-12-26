@@ -1,29 +1,25 @@
 Lands of Lore II Recompiled: Lands of Lore II: Guardians of Destiny (Westwood Studios, 1997) as a native Windows and Linux program, translated statically from the original into Rust, on a runtime built on SDL3. The coding was done by AI (Claude, by Anthropic). The testing was done by a human.
 
-**You need your own copy of Lands of Lore II**: GOG's release (*Lands of Lore 1 + 2*), or images of the four original CDs with Westwood's patch 1.30, English or German. No game data is included.
+**You need your own copy of Lands of Lore II**: GOG's release (*Lands of Lore 1 + 2*), or images of the four original CDs with Westwood's patch 1.30, English, French or German. No game data is included.
 
-## Changes in 0.50-beta
+## Changes in 0.51-beta
 
-The first public release.
+- The French version is supported: images of the four French CDs with Westwood's French patch 1.30 (`ll2_130f.zip` or `LL2-130F.EXE`), which the launcher adds. Menus, movies and speech are in French.
+- *Add patch 1.30* also takes the patch packed as a `.7z`.
+- The launcher recognises the language of the CDs and of the patch by itself, and refuses a patch in another language than the game's.
+- **Hardware acceleration is on from the first start** with GOG's version, if your graphics card can draw it. Widescreen, higher resolutions and anti-aliasing need it. You change it in the game, not in the launcher: *Options*, *Hardware Acceleration*, *Acceleration*. If you played 0.50-beta, your setting stays as it was.
+- With the CD images of two languages in one folder and one CD missing, the launcher names the missing CD instead of taking the other language's.
+- Going to another level no longer stops at the old picture for minutes on a slow or busy computer.
 
-- Hardware acceleration with GOG's version: the game's own 3dfx mode, which GOG's copy can't switch on, drawn on today's graphics cards. No DOSBox and no Glide wrapper.
-- Widescreen up to about 2:1, with more of the world at the sides, nothing stretched, and the interface at the screen's edges. The original 4:3 is a choice in the launcher.
-- 3D resolutions up to your display's, anti-aliasing, and smooth edges for plants and other sprites.
-- 60 frames a second, or 30, with hardware acceleration and without.
-- Controller support for playing, the menus and saving, and a *Crouch toggle* for keyboard and controller.
-- *Midi* music through a General MIDI sound bank, or as FM music with the game's own instruments. The recorded *Digital* music works as well.
-- Runs from GOG's folder, or from the four CD images: the launcher adds patch 1.30, and there is no changing of CDs. GOG's version with CompiWare's German patch runs too.
-- Saved games made with GOG's version and with the Windows version load.
-
-**Hardware acceleration is off in a fresh copy of GOG's version.** Switch it on in the game, not in the launcher: *Options*, *Hardware Acceleration*, *Acceleration*: *On*. Widescreen, higher resolutions and anti-aliasing need it.
+Thanks to @willow3100 for asking for the French version in issue #1.
 
 The full history is in `CHANGELOG.md`.
 
 ## Downloads
 
-- `lol2-rust-0.50-beta-windows-x64.zip`: unzip anywhere and start the program. Windows may warn that the program is from an unknown publisher, because it isn't code-signed: choose "More info", then "Run anyway".
-- `lol2-rust-0.50-beta-linux-x64.AppImage`: make it executable and start it.
-- `lol2-rust-0.50-beta-SHA256SUMS.txt`: checksums of these downloads.
+- `lol2-rust-0.51-beta-windows-x64.zip`: unzip anywhere and start the program. Windows may warn that the program is from an unknown publisher, because it isn't code-signed: choose "More info", then "Run anyway".
+- `lol2-rust-0.51-beta-linux-x64.AppImage`: make it executable and start it.
+- `lol2-rust-0.51-beta-SHA256SUMS.txt`: checksums of these downloads.
 
 In the launcher, choose the folder that holds `LOLG.DAT`, or one of the four CD images, or drop it onto the window.
 

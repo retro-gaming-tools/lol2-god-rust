@@ -1116,6 +1116,7 @@ pub fn run(game: &'static Game) {
     host::frame_rate::choose(settings.frame_rate);
     host::fm_music::choose(settings.midi_music);
     host::controller::choose_crouch(settings.crouch_toggles);
+    host::acceleration::choose(host::launcher::absolute(&settings.folder), &arguments);
     // The player's own RECOMP_MSAA wins, as it does for tests.
     if std::env::var_os("RECOMP_MSAA").is_none() {
         std::env::set_var("RECOMP_MSAA", settings.msaa.to_string());
@@ -1129,12 +1130,12 @@ pub fn run(game: &'static Game) {
         host::video::show_error(game.title, &text);
         std::process::exit(1);
     });
-    // `--add-patch=FILE`: patch 1.30 for the CD version (`ll2_130e.zip`, `ll2_130g.zip`), as the
+    // `--add-patch=FILE`: patch 1.30 for the CD version (`ll2_130e.zip`, `ll2_130f.zip`, `ll2_130g.zip`), as the
     // launcher adds it. A relative FILE may also be in the game folder, as in tests.
     if let Some(file) = arguments.iter().find_map(|argument| argument.strip_prefix("--add-patch=")) {
         let path = std::path::Path::new(file);
         let path = if path.exists() { path.to_path_buf() } else { std::path::Path::new(&folder).join(file) };
-        let added = host::rtpatch::patch_data(&path).ok_or_else(|| format!("{file} isn't patch 1.30 for this game"))
+        let added = host::rtpatch::patch_data(&path).and_then(|patch| patch.ok_or_else(|| format!("{file} isn't patch 1.30 for this game")))
             .and_then(|patch| host::rtpatch::apply_to(&folder, &patch, &|program| runs(game, program)));
         match added {
             Ok(written) => println!("patch 1.30 added: {written} files written"),

@@ -142,6 +142,14 @@ fn call_handler(cpu: &mut Cpu, vector: u8) -> bool {
     true
 }
 
+/// The timer's next tick, for a timer that may have fallen behind: it keeps the ticks of
+/// the last `FURTHEST_BEHIND` and skips older ones. Skipping them all left one tick for
+/// each long wait, and a game that times by its ticks nearly stood still: Lands of Lore
+/// II's fade of half a second took minutes while a slow machine drew it (2026-12-26).
+fn not_too_late(next: Instant, now: Instant) -> Instant {
+    now.checked_sub(FURTHEST_BEHIND).map_or(next, |earliest| next.max(earliest))
+}
+
 /// Runs the hardware's part: called at the program's safe points, about once
 /// a millisecond. Interrupts don't nest, as the processor holds them back
 /// while one is handled.
@@ -179,10 +187,10 @@ pub fn service(cpu: &mut Cpu) {
     // The timer, as often as its count says.
     if cpu.host.pc.mask & TIMER_IRQ == 0 && cpu.host.dos.vectors.contains_key(&TIMER_VECTOR) {
         let period = cpu.host.pc.period();
-        if now.saturating_duration_since(cpu.host.pc.next_tick) > FURTHEST_BEHIND {
-            cpu.host.pc.next_tick = now;
-        }
-        while cpu.host.pc.next_tick <= Instant::now() {
+        cpu.host.pc.next_tick = not_too_late(cpu.host.pc.next_tick, now);
+        // Up to `now` and no further: a handler slower than the timer's rate would
+        // keep a loop to the present going for good.
+        while cpu.host.pc.next_tick <= now {
             cpu.host.pc.next_tick += period;
             call_handler(cpu, TIMER_VECTOR);
         }
@@ -202,4 +210,35 @@ pub(crate) fn irq_open(cpu: &Cpu, irq: u8) -> bool {
 pub(crate) fn raise(cpu: &mut Cpu, irq: u8) -> bool {
     let vector = if irq < 8 { 8 + irq } else { 0x70 + irq - 8 };
     irq_open(cpu, irq) && call_handler(cpu, vector)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// How many ticks of `period` the timer gives at `now`, as `service` counts them.
+    fn ticks(next: Instant, now: Instant, period: Duration) -> u32 {
+        let (mut next, mut count) = (not_too_late(next, now), 0);
+        while next <= now {
+            next += period;
+            count += 1;
+        }
+        count
+    }
+
+    #[test]
+    fn a_timer_far_behind_keeps_its_last_quarter_second() {
+        let (start, period) = (Instant::now(), Duration::from_millis(2));
+        for late in [300, 1000, 60_000] {
+            let now = start + Duration::from_millis(late);
+            assert_eq!(ticks(start, now, period), 126, "{late} ms late");
+        }
+    }
+
+    #[test]
+    fn a_timer_a_little_behind_loses_nothing() {
+        let (start, period) = (Instant::now(), Duration::from_millis(2));
+        assert_eq!(ticks(start, start + Duration::from_millis(200), period), 101);
+        assert_eq!(ticks(start + period, start, period), 0);
+    }
 }

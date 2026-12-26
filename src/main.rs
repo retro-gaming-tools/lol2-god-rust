@@ -14,7 +14,7 @@ static TABLES: &[&[(u32, GuestFn)]] = &[
 static GAME: loader::Game = loader::Game {
     title: "Lands of Lore II",
     version: include_str!("../VERSION").trim_ascii(),
-    needs: "Lands of Lore II: Guardians of Destiny, the GOG release (English, DOS version 1.30) or the four original CDs with patch 1.30 (English or German)",
+    needs: "Lands of Lore II: Guardians of Destiny, the GOG release (English, DOS version 1.30) or the four original CDs with patch 1.30 (English, French or German)",
     command: "LOLG.DAT -CD .",
     switches: &[],
     renderers: &[],

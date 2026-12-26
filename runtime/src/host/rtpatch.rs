@@ -1,5 +1,6 @@
 //! Patch 1.30 for the CD version of Lands of Lore II, taken from the file players download
-//! (`ll2_130e.zip`, `ll2_130g.zip`, or the `LL2-130E.EXE`, `LL2-130G.EXE` in it), so an
+//! (`ll2_130e.zip`, `ll2_130f.zip`, `ll2_130g.zip`, or the `LL2-130E.EXE` and so on in it, also
+//! packed as `.7z`), so an
 //! installed 1.06 gets the program the port runs without the 16-bit patcher.
 //!
 //! The `.EXE` is a self-extractor of Pocket Soft's .RTPatch 3.00. Its member `PATCH.RTP` has
@@ -36,7 +37,9 @@
 //! OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE
 //! USE OR OTHER DEALINGS IN THE SOFTWARE.
 
+use super::sevenzip;
 use sha2::{Digest, Sha256};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// The program the port runs, which the patch changes.
@@ -48,15 +51,12 @@ const ROOMS: &str = "WOMS";
 const ADDED_ROOMS: [&str; 4] = ["DANIEL_.WOM", "SETTLE3_.WOM", "SETTLE4_.WOM", "WPN_.WOM"];
 
 /// The DOS program of version 1.06, which tells a game that wants the patch, and what the patch
-/// makes of it. Both are the same on the English and the German CDs, and with either patch:
-/// only the texts it adds differ, so the languages are told apart by those.
+/// makes of it. Both are the same on the English, French and German CDs, and with each patch:
+/// only the texts it adds differ, so the languages are told apart by those (`speaks`).
 const OLD_PROGRAM: &str = "102b962d0591392fcbc92b475428a75807e1730163f6a446c674f3ccc89c79f4";
 pub const CD_PROGRAM: &str = "9aa18fe51164a159f33cd6361737ba2eeeb0d797042d718793047cc6d2077647";
-/// The ending of a game's `LANGUAGE` file, and `OPTTEXT.TRR` in the patch for that game.
-const LANGUAGES: [(&str, &str); 2] = [
-    ("ENG", "22bafd4a29366903eec95f8fedad2be2171e25c1fad39b39b8afed0db41f7794"),
-    ("GER", "6ecd4830060d260c557c170377cf8bb55178e58bdf8d2accc8ea3c3e6386bb4a"),
-];
+/// The archive with the game's texts in its language, not packed.
+const GAME_TEXTS: &str = "LOCALLNG.MIX";
 
 fn sha256(bytes: &[u8]) -> String {
     Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect()
@@ -85,13 +85,23 @@ pub fn is_cd_version(folder: &Path) -> bool {
 /// Larger than any form the patch comes in: a picked disc image isn't read as one.
 const LARGEST_PATCH: u64 = 16 << 20;
 
-/// `PATCH.RTP` from what the player picked, if it's a patch for this game: the zip, the
-/// self-extractor in it, or `PATCH.RTP` itself.
-pub fn patch_data(picked: &Path) -> Option<Vec<u8>> {
+/// `PATCH.RTP` from what the player picked, if it's a patch for this game: the zip or `.7z`,
+/// the self-extractor in it, or `PATCH.RTP` itself. `None` is some other file, and an error a
+/// `.7z` without the patch or one the port can't read.
+pub fn patch_data(picked: &Path) -> Result<Option<Vec<u8>>, String> {
     if !std::fs::metadata(picked).is_ok_and(|file| file.is_file() && file.len() <= LARGEST_PATCH) {
-        return None;
+        return Ok(None);
     }
-    let bytes = std::fs::read(picked).ok()?;
+    let Ok(bytes) = std::fs::read(picked) else { return Ok(None) };
+    if !sevenzip::is_7z(&bytes) {
+        return Ok(patch_in(bytes));
+    }
+    let folders = sevenzip::folders(&bytes, 4 * LARGEST_PATCH as usize)?;
+    folders.into_iter().find_map(patch_in).map(Some).ok_or_else(|| "there's no patch 1.30 for this game in the .7z".to_string())
+}
+
+/// The patch in a file's bytes, or in those of several files one after another.
+fn patch_in(bytes: Vec<u8>) -> Option<Vec<u8>> {
     let is_patch = |data: &Vec<u8>| record(data, PROGRAM).is_some();
     extracted(&bytes)
         .or_else(|| zip_members(&bytes).into_iter().find_map(|member| extracted(&member)))
@@ -147,26 +157,37 @@ fn record<'a>(patch: &'a [u8], name: &str) -> Option<Record<'a>> {
     })
 }
 
+/// The texts in a file: what lies between zeros and has no control codes, without the short ones,
+/// which any language may have.
+fn texts(bytes: &[u8]) -> impl Iterator<Item = &[u8]> {
+    bytes.split(|&byte| byte == 0).map(<[u8]>::trim_ascii).filter(|text| text.len() >= 4 && text.iter().all(|&byte| byte >= 0x20))
+}
+
+/// Whether the game's texts are in the language of those the patch adds: most of the patch's are
+/// in the game at 1.06 already. Of about 187 the game in the patch's language has 95%, in
+/// another at most 6% (English, French and German, 2026-12-25).
+fn speaks(game: &[u8], patch: &[u8]) -> bool {
+    let wanted: HashSet<&[u8]> = texts(patch).collect();
+    let found: HashSet<&[u8]> = texts(game).filter(|text| wanted.contains(text)).collect();
+    found.len() * 2 >= wanted.len()
+}
+
 /// Puts the patch into the game folder and returns how many files it wrote. `runs` says
 /// whether the port runs a program with these contents. Everything is made and checked before
 /// anything is written, and the program of 1.06 stays beside the new one.
 pub fn apply_to(folder: &str, patch: &[u8], runs: &dyn Fn(&[u8]) -> bool) -> Result<usize, String> {
-    apply_for(folder, patch, runs, &LANGUAGES)
-}
-
-fn apply_for(folder: &str, patch: &[u8], runs: &dyn Fn(&[u8]) -> bool, languages: &[(&str, &str)]) -> Result<usize, String> {
     let root = Path::new(folder);
     let program = find(root, PROGRAM).ok_or_else(|| format!("{PROGRAM} isn't in the game folder"))?;
     let old = std::fs::read(&program).map_err(|error| format!("{}: {error}", program.display()))?;
     if runs(&old) {
         return Err("the game has patch 1.30 already".to_string());
     }
-    // The other language's patch would make the same program and add texts in its language.
-    let texts = record(patch, ADDED[0]).map(|texts| sha256(texts.data)).unwrap_or_default();
-    let patch_is = languages.iter().find(|(_, hash)| *hash == texts).map(|(language, _)| *language);
-    if let (Some(patch_is), Some(game_is)) = (patch_is, super::cds::language_in(root)) {
-        if patch_is != game_is {
-            return Err("this patch is for the game in another language. The English game needs ll2_130e.zip, the German one ll2_130g.zip".to_string());
+    // Another language's patch would make the same program and add texts in its language.
+    // A game without its archive of texts can't be told; it wouldn't start either.
+    let game_texts = find(root, GAME_TEXTS).and_then(|archive| std::fs::read(archive).ok());
+    if let (Some(game), Some(added)) = (game_texts, record(patch, ADDED[0])) {
+        if !speaks(&game, added.data) {
+            return Err("this patch is for the game in another language. ll2_130e.zip is the English one, ll2_130f.zip the French, ll2_130g.zip the German".to_string());
         }
     }
     let change = record(patch, PROGRAM).ok_or("the patch has nothing for this game")?;
@@ -1133,14 +1154,25 @@ mod tests {
     #[test]
     fn the_other_languages_patch_is_refused() {
         let folder = game_folder("language", OLD);
-        std::fs::write(folder.join("LANGUAGE.GER"), "").unwrap();
-        let texts = sha256(b"texts");
         let place = folder.to_str().unwrap();
-        let apply = |language| apply_for(place, &small_patch(), &|bytes| bytes == NEW, &[(language, texts.as_str())]);
-        assert!(apply("ENG").unwrap_err().contains("another language"));
+        let apply = |game: &[u8]| {
+            std::fs::write(folder.join(GAME_TEXTS), game).unwrap();
+            apply_to(place, &small_patch(), &|bytes| bytes == NEW)
+        };
+        assert!(apply(b"\x01\0Texte\0context").unwrap_err().contains("another language"));
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2, "nothing written");
-        assert_eq!(apply("GER"), Ok(7));
+        assert_eq!(apply(b"\x01\0texts\0others"), Ok(7));
         std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn a_language_is_known_by_the_texts_the_game_has_already() {
+        let patch = b"\x02\0\0\0Menu principal\0Sauvegarder\0Charger\0Acc\x82l\x82ration\0OK\0";
+        // Most of them, in any place and order; the new option isn't in the game yet.
+        assert!(speaks(b"MIX\x01\0Charger\0\x07\0Sauvegarder\0 Menu principal \0", patch));
+        // A word both languages have, however often, doesn't make them the same.
+        assert!(!speaks(b"Main menu\0Save\0Charger\0Charger\0Charger\0OK\0", patch));
+        assert!(!speaks(b"", patch));
     }
 
     #[test]
@@ -1177,10 +1209,41 @@ mod tests {
         let file = std::env::temp_dir().join(format!("rtpatch-test-not-a-patch-{}", std::process::id()));
         for bytes in [&b"PK\x03\x04 not really"[..], b"", b"\x09PATCH.RTP\0"] {
             std::fs::write(&file, bytes).unwrap();
-            assert!(patch_data(&file).is_none());
+            assert_eq!(patch_data(&file), Ok(None));
         }
         std::fs::write(&file, small_patch()).unwrap();
-        assert!(patch_data(&file).is_some());
+        assert_eq!(patch_data(&file), Ok(Some(small_patch())));
+        let _ = std::fs::remove_file(&file);
+    }
+
+    /// A `.7z` that holds `contents` as it is, not packed.
+    fn stored_7z(contents: &[u8]) -> Vec<u8> {
+        // Two bytes for a size: enough for these.
+        let size = [0x80 | (contents.len() >> 8) as u8, contents.len() as u8];
+        let mut header = b"\x01\x04\x06\x00\x01\x09".to_vec();
+        header.extend(size);
+        header.extend(b"\x00\x07\x0b\x01\x00\x01\x01\x00\x0c");
+        header.extend(size);
+        header.extend(b"\x00\x00\x00");
+        let mut archive = b"7z\xbc\xaf\x27\x1c\x00\x04\0\0\0\0".to_vec();
+        archive.extend((contents.len() as u64).to_le_bytes());
+        archive.extend((header.len() as u64).to_le_bytes());
+        archive.extend([0; 4]);
+        archive.extend(contents);
+        archive.extend(header);
+        archive
+    }
+
+    #[test]
+    fn a_7z_with_the_patch_is_taken_and_another_says_why_not() {
+        let file = std::env::temp_dir().join(format!("rtpatch-test-7z-{}", std::process::id()));
+        assert!(small_patch().len() < 1 << 14);
+        std::fs::write(&file, stored_7z(&small_patch())).unwrap();
+        assert_eq!(patch_data(&file), Ok(Some(small_patch())));
+        std::fs::write(&file, stored_7z(b"a picture")).unwrap();
+        assert!(patch_data(&file).unwrap_err().contains("no patch 1.30"));
+        std::fs::write(&file, &stored_7z(&small_patch())[..40]).unwrap();
+        assert!(patch_data(&file).unwrap_err().contains("damaged"));
         let _ = std::fs::remove_file(&file);
     }
 }
