@@ -15,10 +15,12 @@
 //! it keeps the buffer's address and size, and from then on the playhead runs round
 //! the ring at the sample rate, in time. The count register answers where it is, and
 //! every round of the runtime takes the samples the playhead passed to the mixer,
-//! before the library's timer handler overwrites them.
+//! before the library's timer handler overwrites them. "In time" is the program's timer:
+//! when ticks come late and are made up, the playhead is where it was at each one's time
+//! (`pc::run_timer`).
 
 use crate::cpu::Cpu;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// Where the library's far call to the driver lands: a flat address no code has.
 pub const DIGITAL_ENTRY: u32 = 0xefff_0000;
@@ -71,6 +73,8 @@ pub struct Card {
     /// have been taken to the mixer.
     started: Instant,
     taken: u64,
+    /// The most frames the playhead was seen to have passed: it never goes back.
+    passed: u64,
     /// The turns of the ring whose end has raised the card's interrupt.
     turns: u64,
     /// Whether the next read of a count register is its high byte.
@@ -93,6 +97,7 @@ impl Default for Card {
             running: false,
             started: Instant::now(),
             taken: 0,
+            passed: 0,
             turns: 0,
             high_byte: false,
             midi_table: 0,
@@ -114,6 +119,13 @@ impl Card {
     /// The frames the playhead has passed since the start, `seconds` in.
     fn frames_passed(&self, seconds: f64) -> u64 {
         (seconds * self.rate as f64) as u64
+    }
+
+    /// The frames the playhead has passed at `time`.
+    fn playhead(&mut self, time: Instant) -> u64 {
+        let seconds = time.saturating_duration_since(self.started).as_secs_f64();
+        self.passed = self.passed.max(self.frames_passed(seconds));
+        self.passed
     }
 }
 
@@ -216,13 +228,15 @@ fn start(cpu: &mut Cpu) {
         Some(at) => (cpu.r32(at + CHANNELS) + 1, cpu.r32(at + BITS)),
         None => (1, 8),
     };
+    let time = super::pc::timer_time(cpu);
     let card = &mut cpu.host.card;
     card.buffer = cpu.edi;
     card.size = cpu.ecx;
     card.bits = bits;
     card.channels = channels;
-    card.started = Instant::now();
+    card.started = time;
     card.taken = 0;
+    card.passed = 0;
     card.turns = 0;
     card.high_byte = false;
     card.running = true;
@@ -244,12 +258,12 @@ fn start(cpu: &mut Cpu) {
 /// The count register of the card's DMA channel, read as the controller's port
 /// answers: the low byte, then the high byte. `None` for the other ports.
 pub fn read(cpu: &mut Cpu, port: u16) -> Option<u32> {
+    let time = super::pc::timer_time(cpu);
     let card = &mut cpu.host.card;
     if !card.running || COUNT_PORTS.get(card.dma as usize) != Some(&port) {
         return None;
     }
-    let seconds = card.started.elapsed().as_secs_f64();
-    let position = (card.frames_passed(seconds) % card.ring_frames()) as u32 * card.frame_bytes();
+    let position = (card.playhead(time) % card.ring_frames()) as u32 * card.frame_bytes();
     let count = dma_count(card.size, position, if card.dma >= 4 { 2 } else { 1 });
     let byte = if card.high_byte { count >> 8 } else { count } & 0xff;
     card.high_byte = !card.high_byte;
@@ -267,14 +281,39 @@ pub fn write(cpu: &mut Cpu, port: u16, _value: u32) -> bool {
     cpu.host.card.running && COUNT_PORTS.get(cpu.host.card.dma as usize) == Some(&port)
 }
 
-/// Runs the card's part, at the program's safe points and before the library's timer
-/// handler: the samples the playhead has passed since the last round go to the mixer.
-pub fn service(cpu: &mut Cpu) {
+/// The timer dropped `late`, a pause too long to make up, and goes on at `next`: the card
+/// stood still for it too, so that sounds and the game's clock lose the same time.
+pub fn skip(cpu: &mut Cpu, late: Duration, next: Instant) {
+    let card = &mut cpu.host.card;
+    card.started = (card.started + late).min(next);
+}
+
+/// The timer's ticks are made up after a pause of `late`. The mixer had nothing new during
+/// one longer than the ring, and played on without: only the usual head start of what came
+/// now stays, as all of it would stay behind as delay.
+pub fn caught_up(cpu: &mut Cpu, late: Duration) {
+    let card = &cpu.host.card;
+    if card.running && card.frames_passed(late.as_secs_f64()) > card.ring_frames() {
+        let most = (HEAD_START_SECONDS * card.rate as f64) as usize;
+        super::audio::pcm_keep_newest(cpu, most);
+    }
+}
+
+/// A card that plays a ring of 16-bit stereo at 22050 Hz over DMA channel 5 since `started`.
+#[cfg(test)]
+pub fn test_card(cpu: &mut Cpu, started: Instant, buffer: u32, size: u32) {
+    cpu.host.card = Card { rate: 22_050, dma: 5, irq: 5, buffer, size, bits: 16, channels: 2, running: true, started, ..Card::default() };
+}
+
+/// Runs the card's part at `time`, at the program's safe points and before each run of the
+/// library's timer handler: the samples the playhead has passed since the last round go to
+/// the mixer.
+pub fn service(cpu: &mut Cpu, time: Instant) {
     if !cpu.host.card.running {
         return;
     }
-    let card = &cpu.host.card;
-    let passed = card.frames_passed(card.started.elapsed().as_secs_f64());
+    let card = &mut cpu.host.card;
+    let passed = card.playhead(time);
     let ring = card.ring_frames();
     // After a long pause only the end of what passed is made.
     let furthest = ((MOST_FRAMES_BEHIND * card.rate as f64) as u64).min(ring);

@@ -7,17 +7,23 @@
 # A game with several programs (a folder `programs/`, one crate for each) is
 # found by checksum: every program listed in recomp.json that is anywhere in
 # the folders you name is checked, and the ones you don't have are named as
-# not checked. Needs nothing but Docker.
+# not checked. For any other game, the first folder is the version the code was
+# made from; files of other versions this release takes too are looked for in
+# all the folders, and aren't needed. Needs nothing but Docker.
 set -euo pipefail
-cd "$(dirname "$0")"
 [[ $# -ge 1 ]] || { echo "Usage: $0 /path/to/the/game [/another/folder ...]" >&2; exit 2; }
+# The folders are looked up before the script changes to its own, so that a
+# path from where the player is works too.
 mounts=()
 number=0
 for folder in "$@"; do
     [[ -d $folder ]] || { echo "$folder isn't a folder." >&2; exit 2; }
-    mounts+=(--volume "$(cd "$folder" && pwd):/games/$number:ro")
+    path=$(cd "$folder" && pwd)
+    [[ $number -gt 0 ]] || mounts+=(--volume "$path:/game:ro")
+    mounts+=(--volume "$path:/games/$number:ro")
     number=$((number + 1))
 done
+cd "$(dirname "$0")"
 image=$(sed -n 's/^name = "\(.*\)"$/\1/p' Cargo.toml | head -n 1)-build
 docker build -t "$image" build
 # The recompiler writes to fixed paths (/recomp, /port, /generated, /out)
@@ -25,6 +31,5 @@ docker build -t "$image" build
 # the game mounted read-only. Nothing outside the container is written.
 docker run --rm \
     --volume "$PWD:/src:ro" \
-    --volume "$(cd "$1" && pwd):/game:ro" \
     "${mounts[@]}" \
     "$image" bash /src/build/regenerate.sh

@@ -974,7 +974,7 @@ fn render_buffer(cpu: &mut Cpu) -> u32 {
     if let Some(glide) = cpu.host.glide.as_mut() {
         glide.flush();
         if glide.render_front && !front {
-            // The pointer is whole: the picture on show may go to the window.
+            // The pointer, or a piece of the picture: `front_pointer` tells them apart.
             glide.front_pointer.drawn();
         }
         super::front_pointer::trace(if front { "renders to the front" } else { "renders to the back" });

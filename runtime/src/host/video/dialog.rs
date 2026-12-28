@@ -372,7 +372,7 @@ pub(super) fn run(cpu: &mut Cpu, title: &str, text: &str, yes: &str, no: &str) -
         while unsafe { (video.poll_event)(&mut event) } {
             video.convert(&mut event);
             match event.u32_at(0) {
-                EVENT_QUIT => std::process::exit(0),
+                EVENT_QUIT => super::super::closing::at_once(),
                 EVENT_GAMEPAD_ADDED => unsafe {
                     (video.open_gamepad)(event.u32_at(16));
                 },

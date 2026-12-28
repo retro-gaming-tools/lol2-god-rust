@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.60-beta (2026-12-28)
+
+- *Mouse and keyboard: Modern* on the launcher's *Advanced* tab: the mouse turns the view, its buttons attack and cast, the wheel changes the spell, and W, A, S and D walk. E picks things up and puts them away, and R puts them down. *Classic*, the original's controls, stays the default. Looking up and down with the mouse can be turned off.
+- F12 opens a controls menu in the game, in the look of the game's own menus: switch between *Classic* and *Modern*, looking up and down with the mouse, and *Crouch toggle*, and put each *Modern* control on another key or mouse button.
+- An action that has only a mouse button in the game's *Keyboard Settings*, or no key at all, now works with a controller too. It did nothing before, or something else.
+- A left click, or A or Y on a controller, skips a sentence while the hourglass shows in a conversation, with *Classic* and *Modern*. Before, only the game's own key for it did, K.
+- With an item in your hand, the controller's A puts it on your character or into the bag, X uses it, and Y puts it down. Before, that took the inventory and the pointer.
+- Closing the window ends the game properly. Before, the next start said that the game had not been exited correctly, and asked whether to build its swap file again. After a crash it still asks.
+- The game no longer ends at the start with "Sound card not set up correctly" when the computer is very slow or busy.
+- The README lists all of the game's keys.
+- LB and RB on a controller go on from the spell that is chosen in the game, also after F1 to F6 or a choice in the spell book.
+- A game saved after *New Game* was chosen in a running game could be refused as an "Invalid saved game", as in the original. Such saves load now, also those made before.
+- The hourglass on the loading screen no longer flickers with hardware acceleration.
+Thanks to McKnallski for asking for modern mouse and keyboard controls in issue #2.
+
 ## 0.51-beta (2026-12-26)
 
 - The French version is supported: images of the four French CDs with Westwood's French patch 1.30 (`ll2_130f.zip` or `LL2-130F.EXE`), which the launcher adds. Menus, movies and speech are in French.

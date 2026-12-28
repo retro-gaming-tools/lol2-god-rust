@@ -41,6 +41,8 @@ pub struct Pc {
     scancode: u8,
     /// A handler is running; another can't start until it ends.
     in_interrupt: bool,
+    /// When the tick whose handler is running was due: earlier than now for a late one.
+    tick_due: Option<Instant>,
 }
 
 impl Default for Pc {
@@ -54,6 +56,7 @@ impl Default for Pc {
             keys: VecDeque::new(),
             scancode: 0,
             in_interrupt: false,
+            tick_due: None,
         }
     }
 }
@@ -150,10 +153,58 @@ fn not_too_late(next: Instant, now: Instant) -> Instant {
     now.checked_sub(FURTHEST_BEHIND).map_or(next, |earliest| next.max(earliest))
 }
 
+/// The time by the program's timer, which the sound card's playhead goes by: in the timer's
+/// handler when its tick was due, and before late ticks are made up when the next one was.
+pub(crate) fn timer_time(cpu: &Cpu) -> Instant {
+    let pc = &cpu.host.pc;
+    match pc.tick_due {
+        Some(due) => due,
+        None if timer_runs(cpu) => pc.next_tick.min(Instant::now()),
+        None => Instant::now(),
+    }
+}
+
+fn timer_runs(cpu: &Cpu) -> bool {
+    cpu.host.pc.mask & TIMER_IRQ == 0 && cpu.host.dos.vectors.contains_key(&TIMER_VECTOR)
+}
+
+/// Gives the program the timer's ticks up to `now`, and no further: a handler slower than the
+/// timer's rate would keep a loop to the present going for good. The sound card moves on with
+/// each tick. HMI's library looks at the playhead only there, and can't tell a whole turn of
+/// its 46 ms ring from none: with the playhead at the present, ticks made up after a longer
+/// pause moved the game's clock but not its sounds, and Lands of Lore II took its test sound,
+/// late by half a second, for a wrongly set up card (2026-12-28).
+fn run_timer(cpu: &mut Cpu, now: Instant) {
+    let due = cpu.host.pc.next_tick;
+    let next = not_too_late(due, now);
+    cpu.host.pc.next_tick = next;
+    if next > due {
+        super::soundcard::skip(cpu, next - due, next);
+    }
+    while cpu.host.pc.next_tick <= now {
+        let tick = cpu.host.pc.next_tick;
+        cpu.host.pc.next_tick += cpu.host.pc.period();
+        // What the playhead passed, before the handler mixes over it.
+        super::soundcard::service(cpu, tick);
+        cpu.host.pc.tick_due = Some(tick);
+        call_handler(cpu, TIMER_VECTOR);
+        cpu.host.pc.tick_due = None;
+    }
+    super::soundcard::caught_up(cpu, now.saturating_duration_since(due));
+}
+
+/// The port's own menu stopped the game, which goes on now: its timer hears nothing of the
+/// time in between, not even `FURTHEST_BEHIND`. The BIOS clock does, as it tells the time.
+pub fn resume(cpu: &mut Cpu) {
+    let pc = &mut cpu.host.pc;
+    pc.next_tick = pc.next_tick.max(Instant::now());
+}
+
 /// Runs the hardware's part: called at the program's safe points, about once
 /// a millisecond. Interrupts don't nest, as the processor holds them back
 /// while one is handled.
 pub fn service(cpu: &mut Cpu) {
+    super::closing::overdue(cpu);
     if cpu.host.pc.in_interrupt {
         return;
     }
@@ -185,18 +236,11 @@ pub fn service(cpu: &mut Cpu) {
     super::dos::mouse_events(cpu);
 
     // The timer, as often as its count says.
-    if cpu.host.pc.mask & TIMER_IRQ == 0 && cpu.host.dos.vectors.contains_key(&TIMER_VECTOR) {
-        let period = cpu.host.pc.period();
-        cpu.host.pc.next_tick = not_too_late(cpu.host.pc.next_tick, now);
-        // Up to `now` and no further: a handler slower than the timer's rate would
-        // keep a loop to the present going for good.
-        while cpu.host.pc.next_tick <= now {
-            cpu.host.pc.next_tick += period;
-            call_handler(cpu, TIMER_VECTOR);
-        }
+    if timer_runs(cpu) {
+        run_timer(cpu, now);
     }
     // The sound card's block ends, for a program that drives one.
-    super::soundcard::service(cpu);
+    super::soundcard::service(cpu, now);
     cpu.host.pc.in_interrupt = false;
 }
 
@@ -232,6 +276,52 @@ mod tests {
         for late in [300, 1000, 60_000] {
             let now = start + Duration::from_millis(late);
             assert_eq!(ticks(start, now, period), 126, "{late} ms late");
+        }
+    }
+
+    /// Where the test's timer handler is, and what it keeps: the ticks, the playhead's last
+    /// position in bytes, and the bytes it moved on, as HMI's library reckons them.
+    const HANDLER: u32 = 0x9000;
+    const TICKS: u32 = 0x5000;
+    const POSITION: u32 = 0x5004;
+    const MOVED: u32 = 0x5008;
+    const RING: u32 = 4096;
+
+    fn library(cpu: &mut Cpu) {
+        let low = super::super::soundcard::read(cpu, 0xc6).unwrap();
+        let high = super::super::soundcard::read(cpu, 0xc6).unwrap();
+        // Words left, less one.
+        let position = RING - ((high << 8 | low) + 1) * 2;
+        let (ticks, last, moved) = (cpu.r32(TICKS), cpu.r32(POSITION), cpu.r32(MOVED));
+        cpu.w32(TICKS, ticks + 1);
+        cpu.w32(POSITION, position);
+        cpu.w32(MOVED, moved + (position + RING - last) % RING);
+        // The interrupt's return: address, selector and flags.
+        cpu.esp += 12;
+    }
+
+    /// Plays the card for ten seconds of 120 Hz ticks with a pause of `pause` ms between
+    /// rounds, and gives the seconds that passed by the ticks and by the sound.
+    fn play(pause: u64) -> (f64, f64) {
+        let mut cpu = crate::cpu::test_cpu();
+        cpu.functions.insert(HANDLER, library);
+        cpu.host.dos.vectors.insert(TIMER_VECTOR, (super::super::dos::FLAT, HANDLER));
+        let start = Instant::now();
+        cpu.host.pc.divisor = 9943;
+        cpu.host.pc.next_tick = start;
+        super::super::soundcard::test_card(&mut cpu, start, 0x1_3830, RING);
+        for round in 1..=10_000 / pause {
+            run_timer(&mut cpu, start + Duration::from_millis(round * pause));
+        }
+        (cpu.r32(TICKS) as f64 * 9943.0 / PIT_HZ, cpu.r32(MOVED) as f64 / 4.0 / 22_050.0)
+    }
+
+    #[test]
+    fn sounds_keep_step_with_the_clock_when_the_timer_is_late() {
+        // In time, late by more than a turn of the ring (46 ms), and later than the timer makes up.
+        for pause in [1, 20, 60, 100, 200, 1000] {
+            let (clock, sound) = play(pause);
+            assert!((clock - sound).abs() < 0.05, "{pause} ms late: {clock:.2} s by the clock, {sound:.2} s of sound");
         }
     }
 

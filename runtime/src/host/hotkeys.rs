@@ -27,6 +27,8 @@ pub const VSYNC: usize = 0;
 pub const ANTI_ALIASING: usize = 1;
 pub const STATS: usize = 2;
 pub const FULLSCREEN: usize = 3;
+/// The port's own menu in the game (`controls_menu`).
+pub const MENU: usize = 4;
 
 // In the order of their default keys, which is the order of the launcher's rows (user,
 // 2026-12-11: "order the rows in hotkeys by key"; `hotkeys_are_listed_in_key_order`).
@@ -36,6 +38,7 @@ pub const HOTKEYS: &[Hotkey] = &[
     Hotkey { name: "anti_aliasing", label: "Anti-aliasing", default: f(9), to_game: false },
     Hotkey { name: "stats", label: "Frame counter", default: f(10), to_game: false },
     Hotkey { name: "fullscreen", label: "Fullscreen", default: f(11), to_game: false },
+    Hotkey { name: "menu", label: "Controls menu", default: f(12), to_game: false },
 ];
 
 /// The keys chosen, one per hotkey; empty until something is loaded or chosen.

@@ -6,8 +6,10 @@
 - **60 frames a second**, with hardware acceleration and without. The original runs at 20 or 30 unless you find its option.
 - **Smooth edges for plants and other sprites**, sharp textures at a distance, and anti-aliasing (MSAA, 2x to 8x).
 - **Controller support**: walking, looking, fighting, magic, the inventory, menus and saving ([controls](#controller)). The original has none.
+- **Modern mouse and keyboard** as a choice: the mouse turns the view, its buttons attack and cast, and W, A, S and D walk. A [menu in the game](#controls-menu) changes the keys.
 - **Native on Windows and Linux** (AppImage): no DOSBox and no compatibility settings.
 - **Saved games of the Windows version load**, as do those made with GOG's.
+- **No save refused after *New Game***: in the original, a game saved after starting a new one without quitting could later be refused as an "Invalid saved game".
 - **Your own keyboard layout for a save's name**: the original types by the game's language, so the English version gives a German keyboard Z for Y.
 - **No installation**: point the launcher at GOG's folder, or at the images of the original CDs. No changing of CDs.
 
@@ -43,17 +45,19 @@ The settings are on tabs along the top: **Main**, **Graphics**, **Sound**, **Hot
 
 **Hotkeys**
 
-- Change the port's own keys: choose a row and press the new key or controller button (B or Escape cancels). Delete, Backspace or X turns a hotkey off, and *Reset to defaults* brings back F7, F9, F10 and F11.
+- Change the port's own keys: choose a row and press the new key or controller button (B or Escape cancels). Delete, Backspace or X turns a hotkey off, and *Reset to defaults* brings back F7, F9, F10, F11 and F12.
 
 **Advanced**
 
+- **Mouse and keyboard**: *Classic* (the default) is the original's. *Modern* turns the view with the mouse, attacks and casts with its buttons, and walks with W, A, S and D ([the layout](#modern-mouse-and-keyboard)).
+- **Mouse look up and down** (only with *Modern*): *On* (the default), or *Off* for a mouse that only turns left and right.
 - **Crouch toggle**: *Off* (the default) crouches while the key (C) or X on the controller is held, as in the original. *On* crouches at a press and stands up at the next, with either. Opening the map or a menu stands up, too.
 - **Skip launcher next time**: *On* starts the game straight away from then on. `--launcher` on the command line, or Shift held while the port starts, brings the launcher back.
 - **Files kept** (Linux only): *Beside program* (the default) or *Home (XDG)*: `~/.config/lol2-rust` for the settings and `~/.local/share/lol2-rust` for the log.
 
 The chosen row is red with a bright rim and has an arrow at its left. The launcher works with the mouse, the keyboard (arrow keys to choose and change, Enter to confirm, Escape to go back or quit) and a controller (d-pad to choose and change, A to confirm, Start to start the game, B to go back or quit, LB and RB to change tab).
 
-In the game, **F11** switches between fullscreen and a window, **F10** shows or hides a frame counter, **F7** turns VSync on and off, and **F9** steps the anti-aliasing through Off, 2x, 4x and 8x. The choices are kept. These keys belong to the port: the game never sees them.
+In the game, **F11** switches between fullscreen and a window, **F10** shows or hides a frame counter, **F7** turns VSync on and off, **F9** steps the anti-aliasing through Off, 2x, 4x and 8x, and **F12** opens the [controls menu](#controls-menu). The choices are kept. These keys belong to the port: the game never sees them.
 
 ### Hardware acceleration
 
@@ -110,10 +114,10 @@ The original has no controller support. Buttons are named as on an Xbox controll
 |---|---|---|
 | Left stick | Walk and sidestep; a full push runs | The pointer |
 | Right stick | Look around, or move the pointer (after R3, or while the inventory or the spell list is open) | The pointer, slowly |
-| A | Left click: use, open, pick up, talk | Enter after the D-pad, else a left click |
+| A | Left click: use, open, pick up, talk. With an item in your hand: put it on or into the bag, or into the slot under the pointer while the inventory is open. While the hourglass shows: skip the sentence | Enter after the D-pad, else a left click. While the hourglass shows: skip the sentence |
 | B | Jump; with the pointer on, a right click | Escape: back |
-| X | Crouch while held, or on and off with the launcher's *Crouch toggle* | Right click |
-| Y | Target | Skip the conversation |
+| X | Crouch while held, or on and off with the launcher's *Crouch toggle*. With an item in your hand: use it | Right click |
+| Y | Target. With an item in your hand: put it down, or give it to the person in the middle of the view. While the hourglass shows: skip the sentence | Skip the conversation |
 | RT / LT | Attack / cast (hold and let go to throw) | Left click / right click |
 | LB / RB | Previous / next spell group | The map's layers |
 | D-pad | Up spells, down inventory; left bag and right equipment, which open the inventory first | Arrow keys |
@@ -128,28 +132,120 @@ VSync (**F7** on the keyboard) and anti-aliasing (**F9**) have no button of thei
 
 ### Keyboard and mouse
 
-The keys are the original's, and *Options*, *Keyboard* in the game changes them:
+These are the original's keys, as installed. *Options*, *Keyboard Settings* in the game changes those marked with a dot (•), and Ctrl+R there brings them all back. With *Mouse and keyboard* on *Modern*, some differ in a level: see [Modern mouse and keyboard](#modern-mouse-and-keyboard).
+
+**Moving and looking**
 
 | Key | Does |
 |---|---|
-| Up / Down | Walk forward / back |
-| Left / Right | Turn |
-| Keypad 4 / 6, or Alt with a turn key | Sidestep |
-| Shift held / Home | Run / always run, on or off |
-| Q / Z / A | Look up / down / ahead |
-| Space / C | Jump / crouch |
-| F / S | Attack / cast |
-| T / N | Target / change the target |
-| F1 to F6, 1 to 5 | Choose a group of spells / cast its level |
-| M / I | Spell book / inventory |
-| B / O / G | With the inventory open: bag / equipment / might and experience |
-| 6 to 0 | Use an item from the bag |
-| Tab | The map |
-| In the map: arrows / Z and A | Move it / zoom in and out |
-| In the map: Page Up and Page Down / Insert and Delete / P | Layers / other areas / back to the hero |
+| Up or keypad 8 / Down or keypad 2 • | Walk forward / back |
+| Left or keypad 7 / Right or keypad 9 • | Turn |
+| Keypad 4 / 6 • | Sidestep |
+| Alt held, with a turn key • | Sidestep instead of turning |
+| Shift held • | Run |
+| Home • | Always run, on or off |
+| Space or D • | Jump |
+| C held • | Crouch (on and off with the launcher's *Crouch toggle*) |
+| Q / Z • | Look up / down |
+| A • | Look straight ahead again |
+| U • | *Fix facing*, on or off: walking forward, the view turns by itself towards the way you really move, such as along a wall |
+| X held • | Walk with the mouse |
+| V or the right button • | Walk with the mouse, on or off |
+| L held • | Look around with the mouse |
+| . (full stop) • | Look around with the mouse, on or off |
+
+**Fighting and magic**
+
+| Key | Does |
+|---|---|
+| F • | Attack |
+| S • | Cast: hold to charge, let go to throw |
+| F1 to F6 • | Choose a group of spells |
+| 1 to 5 • | Cast the chosen group's spell of that level |
+| M • | Open or close the spell book |
+| T • | Target |
+| N • | Change the target |
+
+**Things and the inventory**
+
+| Key | Does |
+|---|---|
+| Left button or P • | Use, open, pick up, put down, talk |
+| W • | Use the item in your hand |
+| R • | Put the item in your hand away: on the hero if its place is free, else in the bag |
+| 6 to 0 • | Use an item from the bag's first five places |
+| I • | Open or close the inventory |
+| B / O • | In the inventory: open or close the bag / the equipment |
+| [ / ] • | In the inventory: scroll the bag down / up |
+| G • | In the inventory: switch the gauges between might and experience |
+
+**Conversations and movies**
+
+| Key | Does |
+|---|---|
+| Left button | Talk to people, look at and take things. While the hourglass shows: skip the sentence |
+| K • | Skip the sentence, or the movie |
+| Escape | Skip the movie |
+
+**Map, saving and the rest**
+
+| Key | Does |
+|---|---|
+| Tab | Open the map; Tab, Backspace or Escape close it |
+| In the map: arrow keys | Move it |
+| In the map: Z, End or keypad + / A, Home or keypad - | Zoom in / out |
+| In the map: Page Up / Page Down | Other layers |
+| In the map: Insert / Delete | Other areas |
+| In the map: C / P | Centre it / back to the hero |
 | In the map: the scroll at the left, then a click | Write a note there; Enter keeps it |
-| F8 | Quick save |
-| K / H | Skip the conversation / help |
+| F8 • | Quick save |
+| H • | Help |
+| - / = • | Make the view smaller / larger |
+| Escape | The game's menu; in a menu, back |
+
+**The port's own keys** (changed on the launcher's *Hotkeys* tab)
+
+| Key | Does |
+|---|---|
+| F7 | VSync, on or off |
+| F9 | Anti-aliasing: Off, 2x, 4x, 8x |
+| F10 | Frame counter, on or off |
+| F11 | Fullscreen or a window |
+| F12 | The [controls menu](#controls-menu) |
+
+### Controls menu
+
+**F12** stops the game and opens the port's own menu, at any time. It has the launcher's three rows for the controls (*Mouse and keyboard*, *Mouse look up/down* and *Crouch toggle*) and every key and mouse button of the *Modern* layout. What you change counts at once and is kept for the next start.
+
+- **Move** with the arrow keys, the mouse or a controller's d-pad. Enter, Space, a click or A changes the chosen row. Escape, a right click, B or F12 goes back to the game.
+- **Another key**: choose one of the two places of a row, then press the new key or mouse button, or turn the wheel. Escape leaves it as it was. The port's own keys, such as F10, can't be used.
+- **A key that has another row** is exchanged with it. If the game itself uses the key, the menu says for what; with *Modern*, your choice wins in a level.
+- **A red warning at the top**, "No key left for: Jump", names the game's own commands that can't be reached in a level, because *Modern* uses all of their keys: for example jump, if you put it only on W in the game's menu. The *Modern* keys that cause it are marked red too, and with one of them chosen, the bottom line says which command it takes the key of. Give the command another key in the game's menu, or move the *Modern* control.
+- **Delete** empties a place. *Reset the Modern keys* brings back the layout below.
+
+The game's other keys, such as jump, crouch and the inventory, are changed in the game under *Options*, *Keyboard Settings*.
+
+### Modern mouse and keyboard
+
+With *Mouse and keyboard* on *Modern* (the launcher's *Advanced* tab, or F12 in the game), these apply in a level. F12 changes them:
+
+| Control | Does |
+|---|---|
+| Mouse | Turns the view and looks up and down |
+| Left button | Attack |
+| Right button | Cast; hold to charge, let go to throw |
+| Wheel | Previous / next spell |
+| Middle button or V | Frees the pointer, and gives the mouse back to the view |
+| W / S | Walk forward / back |
+| A / D | Sidestep |
+| E | Use, open, pick up, talk, with what's in the middle of the view. With an item in your hand: put it away, on the hero if its place is free, else in the bag |
+| F | Use the item in your hand |
+| R | Put the item in your hand down, or give it to the person in the middle of the view |
+| X | Look straight ahead again |
+
+All other keys stay as in the tables above: **I** opens the inventory, **Space** jumps, **C** crouches, **Shift** runs, **T** targets, **K** skips a sentence. L and . do nothing, as the mouse always looks around. Your own keys in *Options*, *Keyboard Settings* aren't changed, but the keys and buttons in this table do what it says, whatever you set there.
+
+The pointer is free by itself while the inventory or the spell book is open, in rooms, on the map and in menus. The mouse buttons then click as in the original. *Mouse Movement Speed* and *Mouse Look Y-axis* in the game's options count here too.
 
 ## Known limits
 

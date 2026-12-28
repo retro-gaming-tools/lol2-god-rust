@@ -125,6 +125,8 @@ impl Player {
             frame_rate: crate::host::frame_rate::DEFAULT,
             midi_music: Default::default(),
             crouch_toggles: false,
+            modern_controls: false,
+            mouse_tilts: true,
             msaa: 1,
             xdg: false,
             skip_launcher: false,

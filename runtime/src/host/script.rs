@@ -8,7 +8,8 @@
 //! `trigger:lt` (a trigger pressed and released), `peek:ADDRESS[>OFFSET…]` (prints the
 //! 32-bit value there, in hex, read through pointers on the way), `poke:ADDRESS,VALUE`
 //! (writes one, both in hex), `answer:yes` or `answer:no` (how questions a
-//! mod asks are answered, since there's no window to click) and `quit`.
+//! mod asks are answered, since there's no window to click) and `quit`. `close-window` ends
+//! the run as the window's own X does; no step after it is run.
 //! `until-changed:SHOT,PERCENT,SECONDS` and `until-memory:ADDRESS[>OFFSET…]=VALUE,SECONDS`
 //! (hex but SECONDS) wait for the game instead of the clock: until the screen differs
 //! that much from `shot:SHOT`, or a value in the game's memory equals VALUE; the run
@@ -21,6 +22,10 @@
 //! something of brightness LEVEL (a figure in front of black, drawn whole), and
 //! `memory:NAME,ADDRESS,LENGTH` (hex) saves a piece of the game's memory as `NAME.bin`,
 //! to compare two builds.
+//! `mouse:X,Y` moves the mouse itself by that many game pixels, `button:N,1` and `button:N,0`
+//! press and let go of one of its buttons (1 left, 2 middle, 3 right) and `wheel:N` turns its
+//! wheel, up being more than 0, as the window's events do. `stall:SECONDS` stops everything for
+//! that long, as a frame does that takes too long.
 //! For a game with a Windows menu bar: `command:ID` sends a menu command (in
 //! hex), `menu` prints the menu as the game has it now, `pick:0,2` picks the
 //! entry at those places in its lists, and `dialog:ID` prints a dialog
@@ -530,6 +535,24 @@ pub fn advance(cpu: &mut Cpu) {
                 crate::host::dos::mouse_button_state(cpu, 1);
             }
             "mouseup" => crate::host::dos::mouse_button_state(cpu, 0),
+            "stall" => {
+                println!("stall:{value} after {} looks for a key without one since the last frame", cpu.host.pad.controller.no_key);
+                std::thread::sleep(Duration::from_secs_f64(value.parse().unwrap_or(1.0)));
+            }
+            "mouse" => {
+                let (x, y) = pair(value);
+                if !crate::host::modern::mouse_moved(cpu, x as f32, y as f32) {
+                    let (at_x, at_y) = cpu.host.pointer;
+                    move_and_click(cpu, at_x as i32 + x, at_y as i32 + y, false);
+                }
+            }
+            "button" => {
+                let (number, down) = pair(value);
+                if !crate::host::modern::mouse_button(cpu, number as u8, down != 0) && number != 2 {
+                    gamepad::click(cpu, if number == 1 { gamepad::MK_LBUTTON } else { gamepad::MK_RBUTTON }, down != 0);
+                }
+            }
+            "wheel" => crate::host::modern::wheel(cpu, value.parse().unwrap_or(0.0)),
             // `keydown:CODE` and `keyup:CODE` (a virtual key code, as `key:`): a held
             // key, such as an arrow, for a DOS program that reads scan codes.
             "keydown" | "keyup" => {
@@ -772,6 +795,8 @@ pub fn advance(cpu: &mut Cpu) {
             }
             // Presses one of the port's hotkeys, by its name in `host/hotkeys.rs`.
             "hotkey" => crate::host::video::script_hotkey(cpu, value),
+            // Opens the port's menu and presses these in it (`video::options` has their names).
+            "controls-menu" => crate::host::controls_menu::open(cpu, Some(value)),
             // The keyboard layout for names typed after it: `layout:german`.
             "layout" => crate::host::typing::script_layout(value),
             "audio" => {
@@ -919,6 +944,11 @@ pub fn advance(cpu: &mut Cpu) {
             "answer" => cpu.host.script.answer = value != "no",
             // Shows one of the port's messages, to look at (`question.png`).
             "message" if value == "reset" => crate::loader::tell_of_reset(cpu),
+            "close-window" => {
+                println!("the script ended the run by closing the window");
+                cpu.host.script.steps.clear();
+                super::closing::window(cpu);
+            }
             "quit" => {
                 println!("the script ended the run");
                 std::process::exit(0);

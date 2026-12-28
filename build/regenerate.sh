@@ -26,6 +26,30 @@ cargo build --quiet --release --offline --locked --manifest-path /recomp/Cargo.t
 files=()
 missing=()
 found=0
+
+# Sets `path` to the file of that name (a recompFiles key, without its folder
+# and tag) and SHA-256 in the given folders, or to nothing.
+find_by_checksum() {
+    local key=$1 sha=$2 candidate wanted
+    shift 2
+    wanted=${key%@*}
+    wanted=${wanted##*/}
+    path=
+    while IFS= read -r -d '' candidate; do
+        if [[ $(sha256sum "$candidate" | cut -d' ' -f1) == "$sha" ]]; then
+            path=$candidate
+            break
+        fi
+    done < <(find "$@" -type f -iname "$wanted" -print0 2>/dev/null)
+}
+
+# In a repo without programs/, a file named `RERES.dll@de` is another version
+# of one listed before it, with the same code and other data. It isn't
+# translated: src/main.rs only accepts its checksum too. `accepted` is what
+# belongs there for each file, `seen` what the recompiler can confirm from the
+# files the player has.
+declare -A accepted=() seen=()
+other_versions=()
 if [[ -d /src/programs ]]; then
     # An archive named in recompArchives (a game's installer archive, such as
     # Z.PAC) may hold a program: the recompiler unpacks each one it is given
@@ -46,15 +70,7 @@ if [[ -d /src/programs ]]; then
     done < <(jq -r '.recompArchives // [] | .[]' "$config")
     echo "== looking for the game's programs by checksum"
     while IFS=$'\t' read -r key sha label; do
-        wanted=${key%@*}
-        wanted=${wanted##*/}
-        path=
-        while IFS= read -r -d '' candidate; do
-            if [[ $(sha256sum "$candidate" | cut -d' ' -f1) == "$sha" ]]; then
-                path=$candidate
-                break
-            fi
-        done < <(find "${roots[@]}" -type f -iname "$wanted" -print0 2>/dev/null)
+        find_by_checksum "$key" "$sha" "${roots[@]}"
         if [[ -n $path ]]; then
             if [[ $path == /unpacked/* ]]; then
                 number=${path#/unpacked/}
@@ -78,10 +94,27 @@ if [[ -d /src/programs ]]; then
         exit 2
     fi
 else
-    mapfile -t files < <(setting '.recompFiles // {} | to_entries[] | "/game/\(.key)=\(.value)"')
+    while IFS=$'\t' read -r key sha; do
+        if [[ ${key##*/} != *@* ]]; then
+            files+=("/game/$key=$sha")
+            accepted[$key]=$sha
+            seen[$key]=$sha
+            continue
+        fi
+        base=${key%@*}
+        accepted[$base]+=" $sha"
+        find_by_checksum "$key" "$sha" /games
+        if [[ -n $path ]]; then
+            files+=("$key|$path=$sha")
+            seen[$base]+=" $sha"
+        else
+            other_versions+=("$key")
+        fi
+    done < <(setting '.recompFiles // {} | to_entries[] | "\(.key)\t\(.value)"')
 fi
 
-export RECOMP_VERSION RECOMP_REPO RECOMP_PATCHES RECOMP_SWITCHES RECOMP_RENDERERS RECOMP_LANGUAGES RECOMP_MUSIC RECOMP_REGISTRY RECOMP_CD RECOMP_INSTALL RECOMP_CD_TRACKS RECOMP_VERSION_NAMES RECOMP_THEME RECOMP_NORMAL_EXITS
+export RECOMP_VERSION RECOMP_REPO RECOMP_PATCHES RECOMP_SWITCHES RECOMP_RENDERERS RECOMP_LANGUAGES RECOMP_MUSIC RECOMP_REGISTRY RECOMP_CD RECOMP_INSTALL RECOMP_CD_TRACKS RECOMP_VERSION_NAMES RECOMP_THEME RECOMP_NORMAL_EXITS RECOMP_TRANSLATOR
+RECOMP_TRANSLATOR=$(setting '.recompTranslator // {} | to_entries | map("\(.key)=\(.value)") | join(";")')
 RECOMP_THEME=$(setting '.launcherTheme // {} | to_entries | map("\(.key)=\(.value)") | join(";")')
 RECOMP_VERSION_NAMES=$(setting '.recompVersionNames // {} | to_entries | map("\(.key)=\(.value)") | join(";")')
 RECOMP_REGISTRY=$(setting '.recompRegistry // [] | join(";")')
@@ -101,6 +134,14 @@ echo "== recompiling your copy of the game"
 /out/target/release/recomp "$(setting .name)" "$(setting '.title // .name')" \
     "$(setting '.needs // "your own copy of the game"')" "$(setting '.recompCommand // "game.exe"')" \
     "${files[@]}"
+
+# The checksums of the other versions the player doesn't have come from
+# recomp.json, so that all the rest of src/main.rs can still be compared.
+for base in "${!accepted[@]}"; do
+    if [[ -n ${seen[$base]:-} && ${accepted[$base]} != "${seen[$base]}" ]]; then
+        sed -i "s/sha256: \"${seen[$base]}\"/sha256: \"${accepted[$base]}\"/" /generated/src/main.rs
+    fi
+done
 
 echo "== comparing with this repository"
 status=0
@@ -135,6 +176,12 @@ if [[ -d /src/programs ]]; then
         echo "Not checked, because they weren't in the folders you gave:"
         printf '  %s\n' "${missing[@]}"
     fi
+fi
+
+if [[ ${#other_versions[@]} -gt 0 ]]; then
+    echo "This release also takes these files from other versions of the game. They have the same code,"
+    echo "and they weren't in the folders you gave, so their checksums weren't checked:"
+    printf '  %s\n' "${other_versions[@]}"
 fi
 
 if [[ $status -eq 0 ]]; then

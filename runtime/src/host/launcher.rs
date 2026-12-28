@@ -242,6 +242,10 @@ enum Row {
     /// Whether a press crouches and the next stands up, for the game's key and the controller's
     /// X (`host::controller`), instead of crouching while held.
     CrouchToggle,
+    /// The original's mouse and keys, or the modern layout (`host::modern`).
+    Controls,
+    /// Whether the mouse looks up and down there.
+    MouseTilt,
     /// Whether later starts go straight into the game. Offered once the game folder checks out.
     SkipLauncher,
     /// One of the port's own keys, on the Hotkeys tab: Enter waits for the next key.
@@ -813,6 +817,8 @@ fn load(game: &Game, settings: &mut Settings, arguments_gave_folder: bool) {
     let arguments_gave_frame_rate = std::env::args().any(|argument| argument.starts_with("--frame-rate="));
     let arguments_gave_midi_music = std::env::args().any(|argument| argument.starts_with("--midi-music="));
     let arguments_gave_crouch = std::env::args().any(|argument| argument.starts_with("--crouch-toggle="));
+    let arguments_gave_controls = std::env::args().any(|argument| argument.starts_with("--controls="));
+    let arguments_gave_tilt = std::env::args().any(|argument| argument.starts_with("--mouse-look-up-down="));
     let arguments_gave_msaa = std::env::args().any(|argument| argument.starts_with("--msaa="));
     let beside = read_beside_program(game);
     let Some(text) = beside.or_else(|| settings_path(game).and_then(|path| std::fs::read_to_string(path).ok())) else { return };
@@ -835,8 +841,12 @@ fn load(game: &Game, settings: &mut Settings, arguments_gave_folder: bool) {
             "frame_rate" if !arguments_gave_frame_rate => settings.frame_rate = value.trim().parse().map_or(settings.frame_rate, frame_rate::nearest),
             "midi_music" if !arguments_gave_midi_music => settings.midi_music = fm_music::Player::named(value).unwrap_or(settings.midi_music),
             "crouch_toggle" if !arguments_gave_crouch => settings.crouch_toggles = value.trim() == "1",
+            "controls" if !arguments_gave_controls => settings.modern_controls = value.trim() == "modern",
+            "mouse_look_up_down" if !arguments_gave_tilt => settings.mouse_tilts = value.trim() != "0",
             "skip_launcher" => settings.skip_launcher = value.trim() == "1",
             name if hotkeys::read_setting(name, value) => {}
+            // The player's own keys for *Modern*, from the menu in the game.
+            name if super::modern::LAYOUT.read_setting(name, value) => {}
             "renderer" if !arguments_gave_renderer => settings.renderer = loader::find_choice(game.renderers, value.trim()).unwrap_or(settings.renderer),
             "language" if !arguments_gave_language => settings.language = loader::find_choice(game.languages, value.trim()).unwrap_or(settings.language),
             name => {
@@ -882,9 +892,12 @@ fn save(game: &Game, settings: &Settings) {
         text.push_str(&format!("mod.{file}={}\n", *on as u8));
     }
     text.push_str(&format!("crouch_toggle={}\n", settings.crouch_toggles as u8));
+    text.push_str(&format!("controls={}\n", if settings.modern_controls { "modern" } else { "classic" }));
+    text.push_str(&format!("mouse_look_up_down={}\n", settings.mouse_tilts as u8));
     text.push_str(&format!("skip_launcher={}\n", settings.skip_launcher as u8));
     text.push_str(&acceleration::setting_line());
     text.push_str(&hotkeys::setting_lines());
+    text.push_str(&super::modern::LAYOUT.setting_lines());
     // The "Files kept" row moves the settings, and later logs and unpacked discs; this run's
     // log stays where it was opened.
     if settings.xdg != xdg_on() {
@@ -968,7 +981,7 @@ fn rows(game: &Game, tab: Tab, folder: &str) -> Vec<Row> {
         Tab::Advanced => {
             rows.extend(switches(tab));
             rows.extend(mods(tab));
-            rows.extend([Row::CrouchToggle, Row::SkipLauncher]);
+            rows.extend([Row::Controls, Row::MouseTilt, Row::CrouchToggle, Row::SkipLauncher]);
             if XDG_OFFERED {
                 rows.push(Row::Files);
             }
@@ -1074,6 +1087,8 @@ fn label_of(game: &Game, row: Row) -> &'static str {
         Row::Mod(index) => mod_label(game, index).0,
         Row::Files => "Files kept",
         Row::CrouchToggle => "Crouch toggle",
+        Row::Controls => "Mouse and keyboard",
+        Row::MouseTilt => "Mouse look up and down",
         Row::SkipLauncher => "Skip launcher next time",
         Row::Hotkey(index) => hotkeys::HOTKEYS[index].label,
         Row::HotkeysReset => "Reset to defaults",
@@ -1216,6 +1231,11 @@ fn crouch_hint(toggles: bool) -> [&'static str; 2] {
     [if toggles { "Press to crouch, again to stand up" } else { "Crouches while the key or X is held" }, TAB_HINT[1]]
 }
 
+/// What the choice of *Mouse and keyboard* means, under the footer while that row is chosen.
+fn controls_hint(modern: bool) -> [&'static str; 2] {
+    if modern { ["Mouse turns, its buttons attack and cast", "Its keys: Controls menu, see Hotkeys"] } else { ["The mouse and keys of the original", TAB_HINT[1]] }
+}
+
 /// What the frame rate's row does to the game's own option, which would give 60 at 30 too.
 const FRAME_RATE_HINT: &str = "Used instead of the game's own option";
 
@@ -1245,6 +1265,10 @@ fn footer_lines(game: &Game, settings: &Settings, status: &(String, bool), warni
         }
         (Tab::Graphics, _) if chosen == Some(Row::FrameRate) => [line(FRAME_RATE_HINT, VALUE), line(TAB_HINT[1], DIM)],
         (Tab::Graphics, _) if fixed_resolution(game, settings) => [line("Software draws 3D at 640 x 480", DIM), line(TAB_HINT[1], DIM)],
+        (Tab::Advanced, _) if chosen == Some(Row::Controls) => {
+            let [first, second] = controls_hint(settings.modern_controls);
+            [line(first, VALUE), line(second, DIM)]
+        }
         (Tab::Advanced, _) if chosen == Some(Row::CrouchToggle) => {
             let [first, second] = crouch_hint(settings.crouch_toggles);
             [line(first, VALUE), line(second, DIM)]
@@ -1400,6 +1424,9 @@ fn value_text(game: &Game, row: Row, settings: &Settings) -> Option<String> {
         Row::Mod(index) => (if settings.mods[index] { "On" } else { "Off" }).to_string(),
         Row::Files => (if settings.xdg { "Home (XDG)" } else { "Beside program" }).to_string(),
         Row::CrouchToggle => (if settings.crouch_toggles { "On" } else { "Off" }).to_string(),
+        Row::Controls => (if settings.modern_controls { "Modern" } else { "Classic" }).to_string(),
+        Row::MouseTilt if !settings.modern_controls => return None,
+        Row::MouseTilt => (if settings.mouse_tilts { "On" } else { "Off" }).to_string(),
         Row::SkipLauncher => (if settings.skip_launcher { "On" } else { "Off" }).to_string(),
         _ => return None,
     };
@@ -1472,6 +1499,8 @@ fn change(sdl: &Sdl, game: &Game, row: Row, step: i32, settings: &mut Settings, 
         Row::Mod(index) => settings.mods[index] = !settings.mods[index],
         Row::Files => settings.xdg = !settings.xdg,
         Row::CrouchToggle => settings.crouch_toggles = !settings.crouch_toggles,
+        Row::Controls => settings.modern_controls = !settings.modern_controls,
+        Row::MouseTilt if settings.modern_controls => settings.mouse_tilts = !settings.mouse_tilts,
         Row::SkipLauncher if ready => settings.skip_launcher = !settings.skip_launcher,
         Row::HotkeysReset if step == 0 => {
             hotkeys::reset();
@@ -1927,6 +1956,24 @@ mod tests {
         }
     }
 
+    /// The original's, unless chosen or asked for; up and down only counts for the modern layout.
+    #[test]
+    fn the_controls_start_as_the_originals() {
+        let game = game_with(&[]);
+        let given = |arguments: &[&str]| {
+            let arguments: Vec<String> = arguments.iter().map(|argument| argument.to_string()).collect();
+            let settings = loader::settings_from_arguments(&game, &arguments);
+            [Row::Controls, Row::MouseTilt].map(|row| value_text(&game, row, &settings))
+        };
+        let some = |text: &str| Some(text.to_string());
+        assert_eq!(given(&[]), [some("< Classic >"), None]);
+        assert_eq!(given(&["--controls=modern"]), [some("< Modern >"), some("< On >")]);
+        assert_eq!(given(&["--controls=modern", "--mouse-look-up-down=off"]), [some("< Modern >"), some("< Off >")]);
+        for hint in [false, true].map(controls_hint).into_iter().flatten() {
+            assert!(font::SMALL.text_width(hint) <= WIDTH - 2.0 * MARGIN - 8.0, "{hint}");
+        }
+    }
+
     /// Every tab has a row of its own, whatever the game adds: Sound since *MIDI music*,
     /// Advanced has *Skip launcher*.
     #[test]
@@ -1957,16 +2004,16 @@ mod tests {
         let game = game_with(&[]);
         assert!(!rows(&game, Tab::Main, "/nowhere").contains(&Row::SkipLauncher));
         let advanced = rows(&game, Tab::Advanced, "/nowhere");
-        assert_eq!(advanced[..2], [Row::CrouchToggle, Row::SkipLauncher]);
+        assert_eq!(advanced[..4], [Row::Controls, Row::MouseTilt, Row::CrouchToggle, Row::SkipLauncher]);
         assert_eq!(advanced.contains(&Row::Files), XDG_OFFERED);
         assert_eq!(label_of(&game, Row::SkipLauncher), "Skip launcher next time");
     }
 
     #[test]
     fn every_tab_ends_with_start_and_quit_in_the_footer() {
-        // As the game's own: its three start-up options on Advanced (moved there from Graphics
-        // for the aspect ratio and anti-aliasing rows, 2026-12-12 and 2026-12-13).
-        let game = game_with(&[("a", 0, "advanced: A"), ("b", 0, "advanced: B"), ("c", 0, "advanced: C")]);
+        // This game has no switches of its own. Two on Advanced are the most that fit there
+        // beside the port's five rows (since the two for the controls, 2026-12-27).
+        let game = game_with(&[("a", 0, "advanced: A"), ("b", 0, "advanced: B")]);
         assert_eq!(rows(&game, Tab::Graphics, "/nowhere").len(), 9);
         for tab in tabs(&game) {
             let all = rows(&game, tab, "/nowhere");

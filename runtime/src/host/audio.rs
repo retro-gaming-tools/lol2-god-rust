@@ -211,6 +211,13 @@ pub fn pcm_queued(cpu: &Cpu) -> usize {
     cpu.host.audio.pcm.frames.len()
 }
 
+/// Drops the oldest frames of the sound card's queue beyond `most`.
+pub fn pcm_keep_newest(cpu: &mut Cpu, most: usize) {
+    let frames = &mut cpu.host.audio.pcm.frames;
+    let beyond = frames.len().saturating_sub(most);
+    frames.drain(..beyond);
+}
+
 /// Drops what the sound card's queue holds, when the card stops.
 pub fn pcm_clear(cpu: &mut Cpu) {
     cpu.host.audio.pcm.frames.clear();

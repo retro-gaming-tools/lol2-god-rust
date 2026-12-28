@@ -13,6 +13,7 @@ mod dialog;
 mod menu_art;
 pub mod controls;
 pub mod menu;
+pub mod options;
 
 const INIT_VIDEO: u32 = 0x20;
 const INIT_GAMEPAD: u32 = 0x2000;
@@ -37,6 +38,7 @@ const EVENT_KEY_UP: u32 = 0x301;
 const EVENT_MOUSE_MOTION: u32 = 0x400;
 const EVENT_MOUSE_BUTTON_DOWN: u32 = 0x401;
 const EVENT_MOUSE_BUTTON_UP: u32 = 0x402;
+const EVENT_MOUSE_WHEEL: u32 = 0x403;
 const EVENT_GAMEPAD_AXIS: u32 = 0x650;
 const EVENT_GAMEPAD_BUTTON_DOWN: u32 = 0x651;
 const EVENT_GAMEPAD_BUTTON_UP: u32 = 0x652;
@@ -957,8 +959,12 @@ fn virtual_key(key: u32) -> Option<u32> {
 
 pub(crate) fn handle_event(cpu: &mut Cpu, event: &Event) {
     match event.u32_at(0) {
-        EVENT_QUIT => std::process::exit(0),
+        EVENT_QUIT => super::closing::window(cpu),
         EVENT_MOUSE_MOTION => {
+            // With *Modern* controls it turns the view.
+            if cpu.host.timers.dos && super::modern::mouse_moved(cpu, event.f32_at(36), event.f32_at(40)) {
+                return;
+            }
             let video = cpu.host.video.as_mut().unwrap();
             let captured = video.captured;
             let mut past_edge = (0, 0);
@@ -988,6 +994,9 @@ pub(crate) fn handle_event(cpu: &mut Cpu, event: &Event) {
         kind @ (EVENT_MOUSE_BUTTON_DOWN | EVENT_MOUSE_BUTTON_UP) => {
             let down = kind == EVENT_MOUSE_BUTTON_DOWN;
             cpu.host.alt_alone &= !down;
+            if cpu.host.timers.dos && super::modern::mouse_button(cpu, event.0[24], down) {
+                return;
+            }
             let (x, y) = cpu.host.pointer;
             let video = cpu.host.video.as_mut().unwrap();
             let bit = 1u32 << (event.0[24] & 31);
@@ -1010,6 +1019,7 @@ pub(crate) fn handle_event(cpu: &mut Cpu, event: &Event) {
                 _ => {}
             }
         }
+        EVENT_MOUSE_WHEEL if cpu.host.timers.dos => super::modern::wheel(cpu, event.f32_at(28)),
         EVENT_GAMEPAD_ADDED => {
             if let Some(video) = cpu.host.video.as_ref() {
                 unsafe { (video.open_gamepad)(event.u32_at(16)) };
@@ -1126,6 +1136,7 @@ fn run_hotkey(cpu: &mut Cpu, hotkey: Option<usize>, down: bool) -> bool {
         hotkeys::STATS => toggle_stats(cpu),
         hotkeys::ANTI_ALIASING => step_anti_aliasing(cpu),
         hotkeys::VSYNC => toggle_vsync(cpu),
+        hotkeys::MENU => crate::host::controls_menu::open(cpu, None),
         hotkeys::FULLSCREEN => {
             if let Some(video) = cpu.host.video.as_mut() {
                 video.fullscreen = !video.fullscreen;

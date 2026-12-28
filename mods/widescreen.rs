@@ -14,7 +14,7 @@
 
 use crate::code::*;
 use crate::mods::{edges, player_view as view};
-use recomp_runtime::host::{aspect, glide, glide::Side};
+use recomp_runtime::host::{aspect, controller, glide, glide::Side};
 use recomp_runtime::Cpu;
 
 const SCREEN_WIDTH: i32 = 640;
@@ -74,7 +74,7 @@ fn sky_heading(heading: u32, margin: i32) -> u32 {
 /// Calls a function of the game with these arguments, which it leaves to the caller to clear.
 /// Where the replaced function returned to stays known: its caller compares it, and with
 /// another address there every function up to the program's start returns, which ends the game.
-fn call(cpu: &mut Cpu, address: u32, arguments: &[u32]) -> u32 {
+pub fn call(cpu: &mut Cpu, address: u32, arguments: &[u32]) -> u32 {
     let (stack, returned_to) = (cpu.esp, cpu.returned_to);
     for argument in arguments.iter().rev() {
         cpu.push(*argument);
@@ -222,12 +222,19 @@ pub fn f_010ef79c(cpu: &mut Cpu) {
 /// A click, for the interface: linked 0x3e0bc. It offers the click to the panels, which are at
 /// the right edge, with the pointer's column from its third argument. Then it compares the
 /// pointer with an area in the middle of the view, for a thing used on the player, and reads
-/// the view at 0x3e173. (0x3f0ac does the same, but nothing calls it.)
+/// the view at 0x3e173. (0x3f0ac does the same, but nothing calls it.) It returns whether the
+/// interface took the click; the world gets the others, but for a controller's that puts an item
+/// away.
 pub fn f_0102e0bc(cpu: &mut Cpu) {
+    let button = cpu.r32(cpu.esp + 8);
     let argument = cpu.esp + 12;
     let x = cpu.r32(argument);
     cpu.w32(argument, edges::column_for_panels(cpu, x));
     with_game_columns(cpu, o_0102e0bc);
+    let taken = cpu.eax != 0;
+    if controller::clicked(cpu, button, taken) {
+        cpu.eax = 1;
+    }
 }
 
 #[cfg(test)]

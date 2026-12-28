@@ -320,7 +320,7 @@ pub fn step(cpu: &mut Cpu, view: &View, panel: &mut Panel) -> Vec<Action> {
     while unsafe { (video.poll_event)(&mut event) } {
         video.convert(&mut event);
         match event.u32_at(0) {
-            EVENT_QUIT => std::process::exit(0),
+            EVENT_QUIT => super::super::closing::at_once(),
             EVENT_GAMEPAD_ADDED => unsafe {
                 (video.open_gamepad)(event.u32_at(16));
             },

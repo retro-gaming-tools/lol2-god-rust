@@ -967,6 +967,10 @@ pub struct Settings {
     pub midi_music: host::fm_music::Player,
     /// Whether X and the crouch key switch crouching on and off (`host::controller`).
     pub crouch_toggles: bool,
+    /// Whether the mouse and the keyboard have the modern layout (`host::modern`), not the original's.
+    pub modern_controls: bool,
+    /// Whether the mouse looks up and down there, too.
+    pub mouse_tilts: bool,
     /// Anti-aliasing of Glide on the graphics card, samples per pixel: 1 (off, the default), 2, 4
     /// or 8 (`recomp_msaa`). The launcher's *Anti-aliasing* row, `--msaa=N`, or the hotkey's last
     /// choice.
@@ -1022,7 +1026,7 @@ pub fn anisotropy_step(wanted: u32) -> u32 {
 }
 
 /// Reads `[folder] [--height=480 to 2880, the nearest the aspect offers] [--scale=N, the same as 480·N] [--aspect=4:3|16:10|16:9|21:9|auto, auto the display's own size, 4:3 when only a size is given] [--fullscreen] [--vsync=on|off] [--drawing=processor|card] [--renderer=NAME] [--language=NAME]
-/// [--frame-rate=60|30] [--midi-music=soundfont|fm] [--crouch-toggle=on|off] [--mod-off=NAME] [--mod-on=NAME] [--add-patch=FILE] [--play] [game switches]`.
+/// [--frame-rate=60|30] [--midi-music=soundfont|fm] [--crouch-toggle=on|off] [--controls=classic|modern] [--mouse-look-up-down=on|off] [--mod-off=NAME] [--mod-on=NAME] [--add-patch=FILE] [--play] [game switches]`.
 pub(crate) fn settings_from_arguments(game: &Game, arguments: &[String]) -> Settings {
     let has = |wanted: &str| arguments.iter().any(|argument| argument.eq_ignore_ascii_case(wanted));
     // `--scale=N` and `RECOMP_SCALE` (the tool's `zoneCheck.scale`) are the
@@ -1047,6 +1051,8 @@ pub(crate) fn settings_from_arguments(game: &Game, arguments: &[String]) -> Sett
         frame_rate: host::frame_rate::from_arguments(arguments).unwrap_or(host::frame_rate::DEFAULT),
         midi_music: host::fm_music::from_arguments(arguments).unwrap_or_default(),
         crouch_toggles: has("--crouch-toggle=on"),
+        modern_controls: has("--controls=modern"),
+        mouse_tilts: !has("--mouse-look-up-down=off"),
         msaa: recomp_msaa::from_arguments(arguments).unwrap_or(1),
         xdg: host::launcher::xdg_on(),
         skip_launcher: false,
@@ -1116,6 +1122,7 @@ pub fn run(game: &'static Game) {
     host::frame_rate::choose(settings.frame_rate);
     host::fm_music::choose(settings.midi_music);
     host::controller::choose_crouch(settings.crouch_toggles);
+    host::modern::choose(settings.modern_controls, settings.mouse_tilts);
     host::acceleration::choose(host::launcher::absolute(&settings.folder), &arguments);
     // The player's own RECOMP_MSAA wins, as it does for tests.
     if std::env::var_os("RECOMP_MSAA").is_none() {
