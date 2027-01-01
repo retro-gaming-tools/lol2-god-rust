@@ -19,7 +19,7 @@ The coding was done by AI (Claude, by Anthropic). The testing was done by a huma
 - **Saved games of the Windows version load**, as do those made with GOG's.
 - **No save refused after *New Game***: in the original, a game saved after starting a new one without quitting could later be refused as an "Invalid saved game".
 - **Your own keyboard layout for a save's name**: the original types by the game's language, so the English version gives a German keyboard Z for Y.
-- **No installation**: point the launcher at GOG's folder, or at the images of the original CDs. No changing of CDs.
+- **No installation**: point the launcher at GOG's folder, or at the original CDs, as images or unpacked folders. No changing of CDs.
 
 ## The launcher
 
@@ -44,6 +44,7 @@ The settings are on tabs along the top: **Main**, **Graphics**, **Sound**, **Hot
 - **3D resolution**: the size the 3D view is drawn at with hardware acceleration on. *Display* (the default) is the largest picture of the chosen shape that fits your display. The other sizes are that shape's usual ones. At *4:3 (original)* they start with *640 x 480 (original)*, the original's own size.
 - **Anti-aliasing**: *Off* (the default), *2x*, *4x* or *8x* samples per pixel, for smoother edges of walls and objects with hardware acceleration on. The same as F9 in the game.
 - **Display**: *Window* or *Fullscreen*.
+- **Scaling**: *Fit to screen* (the default) shows the picture as large as the window or display allows. *Actual size* (1:1) shows it unscaled, each of its pixels as one pixel of the screen, in the middle with black around it: 1600 x 1200 stays that size on a 2560 x 1440 display. A picture larger than the window or display is made smaller to fit. At *3D resolution* *Display* the picture fills the display either way. Without hardware acceleration the picture is 640 x 480, which is small at *Actual size*.
 - **Frame rate**: *60* (the default) or *30* frames a second, with hardware acceleration and without. This row decides alone: the game's own option *Variable Frame Rate* (*Options*, *Video Controls*) has no effect.
 - **VSync**: *On* shows each picture at the screen's refresh, so none is torn. The same as F7 in the game.
 
@@ -93,7 +94,7 @@ The Windows program isn't supported.
 
 The CDs hold version 1.06, and the port runs 1.30, so you need images of all four CDs and Westwood's patch 1.30: `ll2_130e.zip` for the English game, `ll2_130f.zip` for the French one, `ll2_130g.zip` for the German one.
 
-1. Put the images of all four CDs in one folder (`.iso`, or `.bin` with its `.cue`). All four have to be of the same language: a missing CD isn't filled from another language's set.
+1. Put the images of all four CDs in one folder (`.iso`, or `.bin` with its `.cue`). Folders you unpacked the CDs into work too, one for each CD or all four in one. All four have to be of the same language: a missing CD isn't filled from another language's set.
 2. In the launcher, choose any one of them. It says *Version 1.06: needs patch 1.30*.
 3. Choose *Add patch 1.30* and pick the zip, or the `LL2-130E.EXE`, `LL2-130F.EXE` or `LL2-130G.EXE` in it. A `.7z` with the patch works too. The patch has to be in the game's language: the launcher compares its texts with the game's and refuses another language's.
 

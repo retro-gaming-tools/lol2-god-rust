@@ -126,7 +126,7 @@ pub fn skipped(game: &Game, arguments: &[String], settings: &mut Settings) -> bo
     }
     // A disc image or a read-only folder needs the launcher to unpack or copy it.
     let path = std::path::Path::new(&settings.folder);
-    if disc::is_image(path) || !disc::is_writable(path) {
+    if super::cds::is_disc(path) || !disc::is_writable(path) {
         return false;
     }
     settings.renderer = loader::usable_renderer(game, &settings.folder, settings.renderer);
@@ -226,6 +226,7 @@ enum Row {
     /// Anti-aliasing of Glide on the graphics card (`recomp_msaa`): Off, 2x, 4x, 8x.
     Msaa,
     Display,
+    Scaling,
     Renderer,
     /// Frames a second at most (`host::frame_rate`).
     FrameRate,
@@ -286,6 +287,8 @@ fn game_place(game: &Game, picked: &str) -> String {
     }
     match folder.parent() {
         Some(above) if !passes(&folder) && passes(above) => above.display().to_string(),
+        // A CD's `INSTALL` folder, which has the program, stands for the CD.
+        Some(above) if !passes(&folder) && folder.file_name().is_some_and(|name| name.eq_ignore_ascii_case("INSTALL")) && super::cds::is_disc_folder(above) => above.display().to_string(),
         _ => folder.display().to_string(),
     }
 }
@@ -309,7 +312,7 @@ fn choose_game(game: &Game, settings: &mut Settings, picked: &str) -> (String, b
 /// image stays the choice that's saved, and `loader::run` finds its copy again.
 fn prepare_start(game: &Game, settings: &Settings, progress: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
     let chosen = std::path::Path::new(&settings.folder);
-    if disc::is_image(chosen) {
+    if super::cds::is_disc(chosen) {
         loader::unpack_image(game, chosen, progress)?;
     }
     // A game folder that can't be written to, such as a mounted disc, is copied: the game
@@ -584,10 +587,12 @@ fn folder_status(game: &Game, folder: &str) -> (String, bool) {
     if patch_wanted(folder) {
         return (PATCH_NEEDED.to_string(), false);
     }
-    if disc::is_image(std::path::Path::new(folder)) {
-        return match loader::check_image(game, std::path::Path::new(folder)) {
+    let path = std::path::Path::new(folder);
+    if super::cds::is_disc(path) {
+        let kind = if path.is_dir() { "disc copy" } else { "disc image" };
+        return match loader::check_image(game, path) {
             Ok(()) => match loader::version_in(game, folder) {
-                Some(name) => (format!("Found: {name}, disc image"), true),
+                Some(name) => (format!("Found: {name}, {kind}"), true),
                 None => ("Disc image found, unpacked at start".to_string(), true),
             },
             Err(problem) => {
@@ -679,10 +684,10 @@ fn problem_text(game: &Game, folder: &str) -> Option<String> {
     let files = loader::check_files(game, folder).err()?;
     let path = std::path::Path::new(folder);
     if patch_wanted(folder) {
-        let unpacked = if disc::is_image(path) { PATCH_UNPACKS_TEXT } else { "" };
+        let unpacked = if super::cds::is_disc(path) { PATCH_UNPACKS_TEXT } else { "" };
         return Some(format!("{PATCH_NEEDED_TEXT}{unpacked}"));
     }
-    if disc::is_image(path) {
+    if super::cds::is_disc(path) {
         return loader::check_image(game, path).err().map(|problem| format!("{folder}\n\n{problem}"));
     }
     Some(files)
@@ -813,6 +818,7 @@ fn load(game: &Game, settings: &mut Settings, arguments_gave_folder: bool) {
     let arguments_gave_renderer = std::env::args().any(|argument| argument.starts_with("--renderer="));
     let arguments_gave_language = std::env::args().any(|argument| argument.starts_with("--language="));
     let arguments_gave_vsync = std::env::args().any(|argument| argument.starts_with("--vsync="));
+    let arguments_gave_scaling = std::env::args().any(|argument| argument.starts_with("--scaling="));
     let arguments_gave_aspect = std::env::args().any(|argument| argument.starts_with("--aspect="));
     let arguments_gave_frame_rate = std::env::args().any(|argument| argument.starts_with("--frame-rate="));
     let arguments_gave_midi_music = std::env::args().any(|argument| argument.starts_with("--midi-music="));
@@ -836,6 +842,7 @@ fn load(game: &Game, settings: &mut Settings, arguments_gave_folder: bool) {
             }
             "aspect" if !arguments_gave_aspect => settings.aspect = aspect::index_of(value).unwrap_or(settings.aspect),
             "fullscreen" => settings.fullscreen = value.trim() == "1",
+            "scaling" if !arguments_gave_scaling => settings.one_to_one = value.trim() == "1:1",
             "vsync" if !arguments_gave_vsync => settings.vsync = value.trim() != "0",
             "msaa" if !arguments_gave_msaa => settings.msaa = recomp_msaa::step(value.trim().parse().unwrap_or(settings.msaa)),
             "frame_rate" if !arguments_gave_frame_rate => settings.frame_rate = value.trim().parse().map_or(settings.frame_rate, frame_rate::nearest),
@@ -891,6 +898,7 @@ fn save(game: &Game, settings: &Settings) {
     for ((file, ..), on) in game.mods.iter().zip(&settings.mods) {
         text.push_str(&format!("mod.{file}={}\n", *on as u8));
     }
+    text.push_str(&format!("scaling={}\n", if settings.one_to_one { "1:1" } else { "fit" }));
     text.push_str(&format!("crouch_toggle={}\n", settings.crouch_toggles as u8));
     text.push_str(&format!("controls={}\n", if settings.modern_controls { "modern" } else { "classic" }));
     text.push_str(&format!("mouse_look_up_down={}\n", settings.mouse_tilts as u8));
@@ -961,7 +969,7 @@ fn rows(game: &Game, tab: Tab, folder: &str) -> Vec<Row> {
             rows.extend(mods(tab));
         }
         Tab::Graphics => {
-            rows.extend([Row::Aspect, Row::Scale, Row::Msaa, Row::Display]);
+            rows.extend([Row::Aspect, Row::Scale, Row::Msaa, Row::Display, Row::Scaling]);
             if game.renderers.len() > 1 {
                 rows.push(Row::Renderer);
             }
@@ -1017,7 +1025,7 @@ static PATCH_WANTED: Mutex<Option<(String, bool)>> = Mutex::new(None);
 /// Adds patch 1.30 from `patch` (`PATCH.RTP`'s bytes) to the chosen game, unpacking a disc
 /// image first, and returns what to show. An image stays the chosen game.
 fn add_patch(sdl: &Sdl, game: &Game, chosen: &str, patch: &[u8]) -> (String, bool) {
-    let folder = if disc::is_image(std::path::Path::new(chosen)) {
+    let folder = if super::cds::is_disc(std::path::Path::new(chosen)) {
         match unpack_image(sdl, game, chosen) {
             Ok(unpacked) => unpacked,
             Err(problem) => return (problem, false),
@@ -1080,6 +1088,7 @@ fn label_of(game: &Game, row: Row) -> &'static str {
         Row::FrameRate => "Frame rate",
         Row::MidiMusic => "MIDI music",
         Row::Display => "Display",
+        Row::Scaling => "Scaling",
         Row::Renderer => "Renderer",
         Row::Vsync => "VSync",
         Row::Language => "Text language",
@@ -1226,6 +1235,16 @@ fn aspect_hint(shape: usize) -> [&'static str; 2] {
     }
 }
 
+/// What *Scaling* means, under the footer while that row is chosen. A picture of the display's
+/// own size (`height`) fills it either way.
+fn scaling_hint(one_to_one: bool, height: usize) -> [&'static str; 2] {
+    match (one_to_one, height) {
+        (false, _) => ["As large as the window or display", TAB_HINT[1]],
+        (true, aspect::DISPLAY_HEIGHT) => ["Needs a 3D resolution below the display's", TAB_HINT[1]],
+        (true, _) => ["Unscaled, with black around it", TAB_HINT[1]],
+    }
+}
+
 /// What *Crouch toggle* means, under the footer while that row is chosen.
 fn crouch_hint(toggles: bool) -> [&'static str; 2] {
     [if toggles { "Press to crouch, again to stand up" } else { "Crouches while the key or X is held" }, TAB_HINT[1]]
@@ -1261,6 +1280,10 @@ fn footer_lines(game: &Game, settings: &Settings, status: &(String, bool), warni
         }
         (Tab::Graphics, _) if chosen == Some(Row::Scale) && !fixed_resolution(game, settings) => {
             let [first, second] = size_hint(settings.aspect, settings.height);
+            [line(first, VALUE), line(second, DIM)]
+        }
+        (Tab::Graphics, _) if chosen == Some(Row::Scaling) => {
+            let [first, second] = scaling_hint(settings.one_to_one, settings.height);
             [line(first, VALUE), line(second, DIM)]
         }
         (Tab::Graphics, _) if chosen == Some(Row::FrameRate) => [line(FRAME_RATE_HINT, VALUE), line(TAB_HINT[1], DIM)],
@@ -1417,6 +1440,7 @@ fn value_text(game: &Game, row: Row, settings: &Settings) -> Option<String> {
         Row::FrameRate => settings.frame_rate.to_string(),
         Row::MidiMusic => settings.midi_music.label().to_string(),
         Row::Display => (if settings.fullscreen { "Fullscreen" } else { "Window" }).to_string(),
+        Row::Scaling => (if settings.one_to_one { "Actual size" } else { "Fit to screen" }).to_string(),
         Row::Renderer => game.renderers.get(settings.renderer)?.1.to_string(),
         Row::Vsync => (if settings.vsync { "On" } else { "Off" }).to_string(),
         Row::Language => game.languages.get(settings.language)?.1.to_string(),
@@ -1476,6 +1500,7 @@ fn change(sdl: &Sdl, game: &Game, row: Row, step: i32, settings: &mut Settings, 
         Row::FrameRate => settings.frame_rate = frame_rate::after(settings.frame_rate),
         Row::MidiMusic => settings.midi_music = settings.midi_music.after(),
         Row::Display => settings.fullscreen = !settings.fullscreen,
+        Row::Scaling => settings.one_to_one = !settings.one_to_one,
         Row::Vsync => settings.vsync = !settings.vsync,
         Row::Renderer => {
             // Past any the folder can't run, such as Glide on the German disc.
@@ -1763,7 +1788,7 @@ pub fn show(game: &Game, mut settings: Settings) -> Outcome {
             note("preparing the start");
             if let Err(problem) = prepare_start(game, &settings, &mut unpack_progress(&sdl, game)) {
                 note(&problem);
-                let title = if disc::is_image(std::path::Path::new(&settings.folder)) { message::UNPACK_FAILED } else { message::COPY_FAILED };
+                let title = if super::cds::is_disc(std::path::Path::new(&settings.folder)) { message::UNPACK_FAILED } else { message::COPY_FAILED };
                 status = (title.to_string(), false);
                 failure = Some((title, problem));
                 show_problem = true;
@@ -1897,10 +1922,10 @@ mod tests {
     fn graphics_has_the_renderer_and_vsync() {
         let game = game_with(&[]);
         let graphics = rows(&game, Tab::Graphics, "/nowhere");
-        assert_eq!(graphics, [Row::Aspect, Row::Scale, Row::Msaa, Row::Display, Row::Renderer, Row::FrameRate, Row::Vsync, Row::Start, Row::Quit]);
+        assert_eq!(graphics, [Row::Aspect, Row::Scale, Row::Msaa, Row::Display, Row::Scaling, Row::Renderer, Row::FrameRate, Row::Vsync, Row::Start, Row::Quit]);
         // None of them is on the main tab, which has the game's folder, the disc and the rest.
         let main = rows(&game, Tab::Main, "/nowhere");
-        for row in [Row::Aspect, Row::Scale, Row::Msaa, Row::Display, Row::Renderer, Row::FrameRate, Row::Vsync] {
+        for row in [Row::Aspect, Row::Scale, Row::Msaa, Row::Display, Row::Scaling, Row::Renderer, Row::FrameRate, Row::Vsync] {
             assert!(!main.contains(&row));
         }
         assert_eq!(&main[..2], [Row::Folder, Row::File]);
@@ -1941,6 +1966,19 @@ mod tests {
         assert!(font::SMALL.text_width(FRAME_RATE_HINT) <= WIDTH - 2.0 * MARGIN - 8.0);
         // No row for it, as in the other ports: always 16x (user, 2026-12-22).
         assert_eq!(settings.anisotropy, 16);
+    }
+
+    /// As large as fits, as before there was a row, unless chosen or asked for (GitHub issue #3).
+    #[test]
+    fn scaling_starts_at_fit() {
+        let game = game_with(&[]);
+        let given = |arguments: &[String]| value_text(&game, Row::Scaling, &loader::settings_from_arguments(&game, arguments));
+        assert_eq!(label_of(&game, Row::Scaling), "Scaling");
+        assert_eq!(given(&[]).as_deref(), Some("< Fit to screen >"));
+        assert_eq!(given(&["--scaling=1:1".to_string()]).as_deref(), Some("< Actual size >"));
+        for hint in [(false, 1200), (true, 1200), (true, aspect::DISPLAY_HEIGHT)].map(|(one, height)| scaling_hint(one, height)).into_iter().flatten() {
+            assert!(font::SMALL.text_width(hint) <= WIDTH - 2.0 * MARGIN - 8.0, "{hint}");
+        }
     }
 
     /// Off, as the original's key works, unless chosen or asked for.
@@ -2011,10 +2049,10 @@ mod tests {
 
     #[test]
     fn every_tab_ends_with_start_and_quit_in_the_footer() {
-        // This game has no switches of its own. Two on Advanced are the most that fit there
-        // beside the port's five rows (since the two for the controls, 2026-12-27).
+        // This game has no switches of its own, so two are made up for Advanced. Graphics has
+        // a renderer here too, which makes eight rows: they are lower, but clear of their text.
         let game = game_with(&[("a", 0, "advanced: A"), ("b", 0, "advanced: B")]);
-        assert_eq!(rows(&game, Tab::Graphics, "/nowhere").len(), 9);
+        assert_eq!(rows(&game, Tab::Graphics, "/nowhere").len(), 10);
         for tab in tabs(&game) {
             let all = rows(&game, tab, "/nowhere");
             assert_eq!(&all[all.len() - 2..], [Row::Start, Row::Quit], "{tab:?}");
@@ -2026,7 +2064,7 @@ mod tests {
             let mut bottom = if tab == Tab::Main { INFO_TOP + INFO_HEIGHT } else { BAR_TOP + tabs::BAR_HEIGHT };
             for index in 0..all.len() - 2 {
                 let [_, top, _, height] = row_area(&all, index, tab);
-                assert!(top >= bottom && height >= font::NORMAL.height, "{tab:?} row {index}");
+                assert!(top >= bottom && height >= font::ROW.height + 2.0, "{tab:?} row {index}");
                 bottom = top + height;
             }
             assert!(bottom <= FOOTER_TOP, "{tab:?}");

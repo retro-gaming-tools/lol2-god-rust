@@ -1,8 +1,8 @@
 1 ICON "icon.ico"
 
 1 VERSIONINFO
-FILEVERSION 0,60,0,0
-PRODUCTVERSION 0,60,0,0
+FILEVERSION 0,61,0,0
+PRODUCTVERSION 0,61,0,0
 FILEOS 0x40004
 FILETYPE 0x1
 BEGIN
@@ -13,8 +13,8 @@ BEGIN
       VALUE "CompanyName", "retro-gaming-tools"
       VALUE "FileDescription", "Lands of Lore II - Rust"
       VALUE "ProductName", "Lands of Lore II - Rust"
-      VALUE "FileVersion", "0.60-beta"
-      VALUE "ProductVersion", "0.60-beta"
+      VALUE "FileVersion", "0.61-beta"
+      VALUE "ProductVersion", "0.61-beta"
       VALUE "InternalName", "lol2-rust"
       VALUE "OriginalFilename", "lol2-rust.exe"
       VALUE "LegalCopyright", "Port: see LICENSE. Lands of Lore II belongs to its rights holders; no game data is included."

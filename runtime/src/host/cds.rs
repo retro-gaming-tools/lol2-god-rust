@@ -4,7 +4,9 @@
 //! CD 1 has the game as its installer copies it, in `INSTALL`, and each CD has its levels at
 //! the top. The game looks for a level in `CD1` to `CD4` in turn, as in GOG's one folder `DAT`,
 //! so all levels go into `CD1` and the three archives several CDs have are there once.
-//! The player picks any one of the images; the others are looked for beside it.
+//! The player picks any one of the images; the others are looked for beside it. Folders the
+//! CDs were unpacked into count as images do, and so does one folder with all four in it
+//! (user, 2027-01-01).
 //! Nothing of the game is in this file.
 
 use super::disc::{self, Disc, Entry};
@@ -67,8 +69,34 @@ pub fn version_name(folder: &Path) -> &'static str {
     LANGUAGES.iter().find(|(ending, ..)| *ending == language).map_or("CD version 1.30", |(_, name, _)| *name)
 }
 
+/// A file or folder in `folder`, each part of `name` matched without regard to case.
+fn find(folder: &Path, name: &str) -> Option<PathBuf> {
+    name.split('/').try_fold(folder.to_path_buf(), |path, part| std::fs::read_dir(path).ok()?.flatten().find(|entry| entry.file_name().to_string_lossy().eq_ignore_ascii_case(part)).map(|entry| entry.path()))
+}
+
+/// Whether a folder has the files of all four CDs.
+fn holds_all(folder: &Path) -> bool {
+    KEY_FILES.iter().all(|key| find(folder, key).is_some())
+}
+
+/// A folder one of the CDs was unpacked into, or all four: it has the file only that CD has, or
+/// all of them, and no program at the top, as the game made of them does. A GOG install's `DAT`
+/// folder has three of them, and is none.
+pub fn is_disc_folder(folder: &Path) -> bool {
+    folder.is_dir() && find(folder, "LOLG.DAT").is_none() && (KEY_FILES.iter().filter(|key| find(folder, key).is_some()).count() == 1 || holds_all(folder))
+}
+
+/// A disc image, a drive, or a folder a CD was unpacked into, which is read like one.
+pub fn is_disc(path: &Path) -> bool {
+    disc::is_image(path) || is_disc_folder(path)
+}
+
 fn files_on(image: &Path) -> Vec<Entry> {
-    Disc::open(image).map(|mut disc| disc.files()).unwrap_or_default()
+    // Of folders, only a CD's is listed: that lists every file below it.
+    if image.is_dir() && !is_disc_folder(image) {
+        return Vec::new();
+    }
+    Disc::of(image).map(|mut disc| disc.files()).unwrap_or_default()
 }
 
 /// Which of the game's CDs has these files, counted from 0.
@@ -80,19 +108,25 @@ fn number(image: &Path) -> Option<usize> {
     number_of(&files_on(image))
 }
 
-/// The image files in a folder, in name order.
+/// The image files in a folder, in name order, and then the folders CDs were unpacked into.
 fn images_in(folder: &Path) -> Vec<PathBuf> {
     let folder = if folder.as_os_str().is_empty() { Path::new(".") } else { folder };
-    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    let entries: Vec<PathBuf> = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|entry| entry.path()).collect();
     // Only files: `is_image` also takes a drive, and `/dev` is one's folder.
-    let mut images: Vec<PathBuf> = entries.map(|entry| entry.path()).filter(|path| path.is_file() && disc::is_image(path)).collect();
+    let mut images: Vec<PathBuf> = entries.iter().filter(|path| path.is_file() && disc::is_image(path)).cloned().collect();
     images.sort();
+    let mut folders: Vec<PathBuf> = entries.into_iter().filter(|path| is_disc_folder(path)).collect();
+    folders.sort();
+    images.extend(folders);
     images
 }
 
 /// One of the game's CDs among the images in a folder, the first CD if it's there, and that of
-/// a set with all four when there are several.
+/// a set with all four when there are several. A CD's own folder is itself.
 pub fn image_in(folder: &Path) -> Option<PathBuf> {
+    if is_disc_folder(folder) {
+        return Some(folder.to_path_buf());
+    }
     let numbered: Vec<(usize, PathBuf)> = images_in(folder).into_iter().filter_map(|image| Some((number(&image)?, image))).collect();
     let lowest = numbered.iter().map(|(number, _)| *number).min()?;
     let mut first = numbered.into_iter().filter(|(number, _)| *number == lowest).map(|(_, image)| image).peekable();
@@ -141,6 +175,11 @@ fn unlikeness(one: &Path, other: &Path) -> (bool, usize) {
 /// something else.
 pub fn set_of(image: &Path) -> Option<Result<Set, String>> {
     let picked = numbered(image.to_path_buf())?;
+    let language = |first: &Path| language_among(files_on(first).iter().map(|entry| entry.path.as_str())).unwrap_or_default();
+    // All four unpacked into one folder are the set by themselves.
+    if image.is_dir() && holds_all(image) {
+        return Some(Ok(Set { discs: vec![image.to_path_buf(); COUNT], language: language(image) }));
+    }
     let beside = if disc::is_drive(image) { Vec::new() } else { images_in(image.parent().unwrap_or(Path::new("."))) };
     let mut others: Vec<Numbered> = beside.into_iter().filter_map(numbered).collect();
     others.sort_by_key(|other| unlikeness(image, &other.image));
@@ -164,8 +203,7 @@ pub fn set_of(image: &Path) -> Option<Result<Set, String>> {
         return Some(Err(format!("This is CD {} of the game's four. Not found beside it: {}.{why}\n\nPut the images of all four CDs in one folder and choose any of them.", picked.number + 1, missing.join(", "))));
     }
     let discs: Vec<PathBuf> = discs.into_iter().flatten().map(|disc| disc.image.clone()).collect();
-    let first = files_on(&discs[0]);
-    let language = language_among(first.iter().map(|entry| entry.path.as_str())).unwrap_or_default();
+    let language = language(&discs[0]);
     Some(Ok(Set { discs, language }))
 }
 
@@ -218,7 +256,7 @@ fn unpack_into(set: &Set, folder: &Path, progress: &mut dyn FnMut(u64, u64)) -> 
     let failed = |error: std::io::Error| format!("The CDs couldn't be unpacked into {}: {error}", folder.display());
     let mut taken: Vec<(Disc, Vec<(Entry, String)>)> = Vec::new();
     for image in &set.discs {
-        let mut disc = Disc::open(image)?;
+        let mut disc = Disc::of(image)?;
         let mut files: Vec<(Entry, String)> = Vec::new();
         for entry in disc.files() {
             let Some(place) = place_of(&entry.path) else { continue };
@@ -479,6 +517,57 @@ pub(crate) mod tests {
         unpack(&set_of(&discs[0]).unwrap().unwrap(), &target, &mut |_, _| {}).unwrap();
         assert!(target.join("LANGUAGE.FRE").is_file());
         assert_eq!(version_name(&target), "CD 1.30 (French)");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// The four CDs unpacked by hand, each into a folder, are taken like their images
+    /// (user, 2027-01-01).
+    #[test]
+    fn unpacked_cds_are_a_set() {
+        let folder = scratch("unpacked");
+        let discs = write_set(&folder.join("images"), "old program", "GER", &|n| format!("cd{n}.iso"));
+        let copies = folder.join("copies");
+        let unpacked: Vec<PathBuf> = (1..=COUNT).map(|n| copies.join(format!("LOL2 CD{n}"))).collect();
+        for (image, copy) in discs.iter().zip(&unpacked) {
+            std::fs::create_dir_all(&copies).unwrap();
+            disc::unpack(image, copy, &mut |_, _| {}).unwrap();
+        }
+        // A folder of something else among them doesn't count.
+        std::fs::create_dir_all(copies.join("other")).unwrap();
+
+        // The folder above them, and any one of them.
+        assert_eq!(image_in(&copies), Some(unpacked[0].clone()));
+        assert_eq!(image_in(&unpacked[2]), Some(unpacked[2].clone()));
+        for copy in &unpacked {
+            let set = set_of(copy).unwrap().unwrap();
+            assert_eq!((&set.discs, set.language.as_str()), (&unpacked, "GER"), "from {}", copy.display());
+        }
+        let target = folder.join("game");
+        unpack(&set_of(&unpacked[3]).unwrap().unwrap(), &target, &mut |_, _| {}).unwrap();
+        assert_eq!(all_files(&target), ["CD1/GLOBAL.MIX", "CD1/L1_DC.MIX", "CD1/L20_BB.MIX", "CD1/L4_HJ.MIX", "CD1/L8_SJ.MIX", "LANGUAGE.GER", "LOLG.DAT", "LOLSETUP.INI", "OPTIONS.INI"]);
+        // The game made of them is none of them.
+        assert_eq!(set_of(&target), None);
+
+        std::fs::rename(&unpacked[1], folder.join("away")).unwrap();
+        assert!(set_of(&unpacked[0]).unwrap().unwrap_err().contains("beside it: CD 2."));
+
+        // All four copied into one folder.
+        let merged = folder.join("merged");
+        std::fs::create_dir_all(&merged).unwrap();
+        for image in &discs {
+            let mut disc = Disc::open(image).unwrap();
+            for entry in disc.files() {
+                let path = merged.join(&entry.path);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, disc.read(&entry).unwrap()).unwrap();
+            }
+        }
+        assert_eq!(image_in(&merged), Some(merged.clone()));
+        let set = set_of(&merged).unwrap().unwrap();
+        assert_eq!(set.discs, vec![merged.clone(); COUNT]);
+        let target = folder.join("game-of-one");
+        unpack(&set, &target, &mut |_, _| {}).unwrap();
+        assert!(target.join("CD1/L20_BB.MIX").is_file() && target.join("LOLG.DAT").is_file());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 

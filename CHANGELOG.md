@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.61-beta (2027-01-01)
+
+- *Scaling* on the launcher's *Graphics* tab: *Actual size* (1:1) shows the picture in its own size in the middle of the screen, instead of scaling it up to fill the screen. *Fit to screen*, as before, stays the default.
+- The original CDs can also be folders you unpacked them into, one for each CD or all four in one. Choose one of them, or the folder above them, in the launcher. Before, only images of the CDs worked.
+
+Thanks to willow3100 for asking for the unscaled picture in issue #3.
+
 ## 0.60-beta (2026-12-28)
 
 - *Mouse and keyboard: Modern* on the launcher's *Advanced* tab: the mouse turns the view, its buttons attack and cast, the wheel changes the spell, and W, A, S and D walk. E picks things up and puts them away, and R puts them down. *Classic*, the original's controls, stays the default. Looking up and down with the mouse can be turned off.

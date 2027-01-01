@@ -119,6 +119,7 @@ impl Player {
             height: crate::host::aspect::DISPLAY_HEIGHT,
             aspect: crate::host::aspect::DEFAULT,
             fullscreen: false,
+            one_to_one: false,
             vsync: true,
             processor: false,
             anisotropy: crate::loader::DEFAULT_ANISOTROPY,
@@ -356,6 +357,39 @@ fn the_four_cds_start_once_patched() {
     assert_eq!(contents(&copy, "SAVEGAME/SAVE"), "progress");
 }
 
+/// The four CDs unpacked by hand, each into a folder (user, 2027-01-01): picked by the folder
+/// above them, by one of them or by a file in one, they're taken like their images.
+#[test]
+fn the_four_unpacked_cds_start_once_patched() {
+    let player = Player::new("four-folders");
+    let discs = crate::host::cds::tests::write_set(&player.root.join("images"), "old program", "GER", &|n| format!("cd{n}.iso"));
+    let copies = player.root.join("unpacked");
+    std::fs::create_dir_all(&copies).unwrap();
+    let unpacked: Vec<PathBuf> = (1..=4).map(|n| copies.join(format!("CD{n}"))).collect();
+    for (image, folder) in discs.iter().zip(&unpacked) {
+        disc::unpack(image, folder, &mut |_, _| {}).unwrap();
+    }
+    let mut settings = player.settings(Path::new(""));
+    for picked in [copies.clone(), unpacked[0].clone(), unpacked[0].join("SETUP.EXE"), unpacked[0].join("INSTALL")] {
+        assert_eq!(player.pick(&mut settings, &picked), (PATCH_NEEDED.to_string(), false), "{}", picked.display());
+        assert_eq!(Path::new(&settings.folder), unpacked[0], "{}", picked.display());
+    }
+    assert!(rows(&player.game, Tab::Main, &settings.folder).contains(&Row::Patch));
+    assert!(problem_text(&player.game, &settings.folder).unwrap().contains("unpacked"));
+
+    let copy = PathBuf::from(loader::unpack_image(&player.game, &unpacked[0], &mut |_, _| {}).unwrap());
+    assert_eq!(copy, player.own_folder(""));
+    assert_eq!(contents(&copy, "LOLG.DAT"), "old program");
+    std::fs::write(copy.join("XA_3DFX.EXE"), PATCHED[0].1).unwrap();
+    // Another CD first: the launcher keeps its answer for the last choice, and the patch came
+    // in behind its back here.
+    for picked in [&unpacked[3], &copies] {
+        assert_eq!(player.pick(&mut settings, picked), ("Found: version 1.23 (patched), disc copy".to_string(), true));
+    }
+    assert_eq!(player.start(&settings), copy);
+    assert!(!unpacked[0].join("XA_3DFX.EXE").exists(), "the chosen folder stays as it is");
+}
+
 #[test]
 fn a_set_without_one_cd_says_which() {
     let player = Player::new("three-cds");
@@ -459,9 +493,10 @@ fn quitting_the_launcher_keeps_the_settings() {
     assert_eq!((settings.height, settings.fullscreen), (1080, false));
     settings.height = 1440;
     settings.fullscreen = true;
+    settings.one_to_one = true;
     assert!(matches!(close(&player.game, settings, false), Outcome::Quit));
     let again = player.next_launch();
-    assert_eq!((again.height, again.fullscreen), (1440, true));
+    assert_eq!((again.height, again.fullscreen, again.one_to_one), (1440, true, true));
     // Start keeps them as before.
     let mut settings = again;
     settings.height = 720;

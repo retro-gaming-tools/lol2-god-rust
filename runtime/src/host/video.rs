@@ -220,12 +220,11 @@ impl GlScreen {
         Some((screen, renderer, vsync))
     }
 
-    /// Where the picture is in a window of this size: x, y, width and height.
-    /// `shape` is the picture's size (`Video::picture`).
-    fn area(&self, window: Pointer, in_pixels: bool, shape: (c_int, c_int)) -> (c_int, c_int, c_int, c_int) {
+    /// The window's size in pixels or in points, which differ where the display is scaled.
+    fn window_size(&self, window: Pointer, in_pixels: bool) -> (c_int, c_int) {
         let (mut width, mut height) = (0, 0);
         unsafe { (if in_pixels { self.size_in_pixels } else { self.size })(window, &mut width, &mut height) };
-        gl::letterbox((width, height), shape)
+        (width, height)
     }
 }
 
@@ -276,6 +275,21 @@ impl Columns {
         ((x - left, y, whole, height), shown)
     }
 
+    /// Where the whole picture goes in a window of this many pixels. As large as its shape
+    /// fits, and for a frame with black sides (`middle_only`) so that its game columns fill the
+    /// largest 4:3 area. With `one_to_one` (the launcher's *Scaling*) each of its pixels is one
+    /// of the window's, in the middle, while the whole picture fits.
+    fn placed(&self, window: (c_int, c_int), middle_only: bool, one_to_one: bool) -> (c_int, c_int, c_int, c_int) {
+        let (width, height) = self.picture;
+        if one_to_one && width <= window.0 && height <= window.1 {
+            ((window.0 - width) / 2, (window.1 - height) / 2, width, height)
+        } else if middle_only && self.first > 0 {
+            self.middle_filling(window).0
+        } else {
+            gl::letterbox(window, self.picture)
+        }
+    }
+
     /// The part of the picture's area that holds the game's columns.
     fn middle(&self, area: (c_int, c_int, c_int, c_int)) -> (c_int, c_int, c_int, c_int) {
         let (x, y, width, height) = area;
@@ -286,6 +300,15 @@ impl Columns {
         let inner = (width as i64 * self.count as i64 / self.picture.0 as i64) as c_int;
         (x + left, y, inner, height)
     }
+}
+
+/// An area of a window in pixels as one in points, which the mouse's events count in. `pixels`
+/// and `points` are the window's size in each.
+fn in_points(area: (c_int, c_int, c_int, c_int), pixels: (c_int, c_int), points: (c_int, c_int)) -> (c_int, c_int, c_int, c_int) {
+    let scaled = |value: c_int, pixels: c_int, points: c_int| (value as f64 * points as f64 / pixels.max(1) as f64).round() as c_int;
+    let across = |value| scaled(value, pixels.0, points.0);
+    let down = |value| scaled(value, pixels.1, points.1);
+    (across(area.0), down(area.1), across(area.2).max(1), down(area.3).max(1))
 }
 
 /// The window's size for a picture of this shape: `WINDOW_SCALE` times the game's height,
@@ -345,6 +368,8 @@ pub struct Video {
     /// Whether the frame shown has black sides (Glide's `front_is_middle_only`):
     /// then its game columns alone fill the window's 4:3 area (`Columns::middle_filling`).
     middle_only: bool,
+    /// Whether the picture is shown 1:1 instead of as large as fits (the launcher's *Scaling*).
+    one_to_one: bool,
     set_logical: unsafe extern "C" fn(Pointer, c_int, c_int, c_int) -> bool,
     /// Whether presenting waits for the display's refresh.
     vsync: bool,
@@ -501,6 +526,7 @@ impl Video {
                 logical_height: HEIGHT,
                 columns: Columns::GAME,
                 middle_only: false,
+                one_to_one: std::env::var_os("RECOMP_SCALING").is_some_and(|value| value == "1:1"),
                 set_logical,
                 vsync,
                 set_swap_interval: symbol(library, "SDL_GL_SetSwapInterval"),
@@ -604,16 +630,11 @@ impl Video {
         self.gl.as_ref().map(|screen| screen.gl)
     }
 
-    /// Where the picture goes in the window, in its points or pixels: for a
-    /// frame with black sides (`middle_only`) so that its game columns fill the
-    /// window's largest 4:3 area, otherwise as large as its shape fits.
+    /// Where the picture goes in the window, in its points or pixels (`Columns::placed`).
     fn placed(&self, screen: &GlScreen, in_pixels: bool) -> (c_int, c_int, c_int, c_int) {
-        if self.middle_only && self.columns.first > 0 {
-            let (mut width, mut height) = (0, 0);
-            unsafe { (if in_pixels { screen.size_in_pixels } else { screen.size })(self.window, &mut width, &mut height) };
-            return self.columns.middle_filling((width, height)).0;
-        }
-        screen.area(self.window, in_pixels, self.columns.picture)
+        let pixels = screen.window_size(self.window, true);
+        let area = self.columns.placed(pixels, self.middle_only, self.one_to_one);
+        if in_pixels { area } else { in_points(area, pixels, screen.window_size(self.window, false)) }
     }
 
     /// Turns a mouse event's window position into the game's.
@@ -665,7 +686,7 @@ impl Video {
         }
     }
 
-    /// Puts a picture in the window with OpenGL, as large as fits, and over
+    /// Puts a picture in the window with OpenGL, where `placed` says, and over
     /// it what was drawn to the surface since `clear_overlay`.
     fn present_gl(&mut self, picture: Picture, overlay: bool) {
         self.draw_gl(picture, overlay);
@@ -1321,6 +1342,46 @@ mod tests {
         assert_eq!(wide.to_game(area, 1280.0, 720.0), (320.0, 240.0));
         assert_eq!(wide.to_window(area, 320.0, 240.0), (1280.0, 720.0));
         assert_eq!(wide.moved(area, 3.0, 3.0), (1.0, 1.0));
+    }
+
+    /// GitHub issue #3: 1600x1200 on a 2560x1440 display, unscaled in the middle.
+    #[test]
+    fn one_to_one_shows_the_picture_in_its_own_size() {
+        let picture = Columns { picture: (1600, 1200), first: 0, count: 1600 };
+        let display = (2560, 1440);
+        assert_eq!(picture.placed(display, false, false), (320, 0, 1920, 1440));
+        let area = picture.placed(display, false, true);
+        assert_eq!(area, (480, 120, 1600, 1200));
+        // The mouse: the picture's corners are the game's.
+        assert_eq!(picture.to_game(area, 480.0, 120.0), (0.0, 0.0));
+        assert_eq!(picture.to_game(area, 2080.0, 1320.0), (640.0, 480.0));
+        assert_eq!(picture.to_window(area, 320.0, 240.0), (1280.0, 720.0));
+        // The game's own 640x480, with acceleration off.
+        assert_eq!(Columns::GAME.placed(display, false, true), (960, 480, 640, 480));
+        // As large as the display there is no difference, and larger it's made smaller as before.
+        let full = Columns { picture: (1920, 1440), first: 0, count: 1920 };
+        assert_eq!(full.placed(display, false, true), full.placed(display, false, false));
+        assert_eq!(full.placed((1280, 960), false, true), (0, 0, 1280, 960));
+    }
+
+    /// Menus don't change their size against the level's picture.
+    #[test]
+    fn one_to_one_keeps_a_wide_pictures_menus_in_its_own_size() {
+        let wide = Columns { picture: (1920, 1080), first: 240, count: 1440 };
+        let area = wide.placed((2560, 1440), true, true);
+        assert_eq!(area, (320, 180, 1920, 1080));
+        assert_eq!(wide.middle(area), (560, 180, 1440, 1080));
+        // Too large for the window: the menu fills its height, as at *Fit to screen*.
+        assert_eq!(wide.placed((1280, 960), true, true), wide.middle_filling((1280, 960)).0);
+    }
+
+    /// On a display scaled to 150% the mouse counts in points of a pixel and a half.
+    #[test]
+    fn the_mouse_gets_the_area_in_points() {
+        let area = (480, 120, 1600, 1200);
+        assert_eq!(in_points(area, (2560, 1440), (2560, 1440)), area);
+        assert_eq!(in_points(area, (2560, 1440), (1707, 960)), (320, 80, 1067, 800));
+        assert_eq!(in_points((0, 0, 1, 1), (0, 0), (0, 0)), (0, 0, 1, 1));
     }
 
     /// A menu fills the window's height, as in FAKK 2 (user, 2026-12-14: 3440x1440 on a

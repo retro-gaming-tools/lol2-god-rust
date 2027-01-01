@@ -43,14 +43,14 @@ pub(crate) fn version_in(game: &Game, place: &str) -> Option<&'static str> {
     if let Some(copy) = cds_copy(path) {
         return version_in(game, &copy.display().to_string());
     }
-    let program = if host::disc::is_image(path) {
+    let program = if host::cds::is_disc(path) {
         programs_on_image(game, path).first().copied()?
     } else {
         let program = program_in(game, place);
         let path = find_file(place, program[0].file)?;
         fits(file_fit(&program[0], &path)).then_some(program)?
     };
-    if !host::disc::is_image(path) && host::rtpatch::is_cd_version(path) {
+    if !host::cds::is_disc(path) && host::rtpatch::is_cd_version(path) {
         return Some(host::cds::version_name(path));
     }
     Some(program[0].name).filter(|name| !name.is_empty())
@@ -58,7 +58,7 @@ pub(crate) fn version_in(game: &Game, place: &str) -> Option<&'static str> {
 
 /// The port's programs that a disc image holds, by their contents.
 fn programs_on_image(game: &Game, image: &std::path::Path) -> Vec<&'static [Module]> {
-    let Ok(mut disc) = host::disc::Disc::open(image) else { return Vec::new() };
+    let Ok(mut disc) = host::disc::Disc::of(image) else { return Vec::new() };
     let files = disc.files();
     best_fitting(programs(game), |module| {
         let name = without_tag(module.file);
@@ -147,7 +147,7 @@ pub(crate) fn renderer_available(game: &Game, folder: &str, index: usize) -> boo
     let path = std::path::Path::new(folder);
     let unpacked;
     let mut folder = folder;
-    if host::disc::is_image(path) {
+    if host::cds::is_disc(path) {
         match unpacked_copy(game, path) {
             Some(copy) => {
                 unpacked = copy.display().to_string();
@@ -398,7 +398,7 @@ pub(crate) fn check_files(game: &Game, folder: &str) -> Result<(), String> {
 /// (`Fit::Untested`), for the launcher's warning.
 pub(crate) fn untested_in(game: &Game, place: &str) -> bool {
     let path = std::path::Path::new(place);
-    match host::disc::is_image(path) {
+    match host::cds::is_disc(path) {
         true => image_fit(game, path) == Ok(true),
         false => folder_fit(game, place) == Ok(true),
     }
@@ -455,7 +455,7 @@ fn image_fit(game: &Game, image: &std::path::Path) -> Result<bool, String> {
         let copy = cds_copy(image).ok_or(CDS_UNPATCHED)?;
         return folder_fit(game, &copy.display().to_string()).map_err(|_| CDS_UNPATCHED.to_string());
     }
-    let mut disc = host::disc::Disc::open(image).map_err(|_| "Not a disc image this can read".to_string())?;
+    let mut disc = host::disc::Disc::of(image).map_err(|_| "Not a disc image this can read".to_string())?;
     let files = disc.files();
     // The count tells a disc of something else from an image that couldn't
     // be read: that one has no files at all.
@@ -495,7 +495,7 @@ const CDS_UNPATCHED: &str = "The CDs hold version 1.06, which needs patch 1.30";
 
 /// The folder the game's CDs were unpacked to earlier, for an image of one of them.
 pub(crate) fn cds_copy(image: &std::path::Path) -> Option<std::path::PathBuf> {
-    if !host::disc::is_image(image) {
+    if !host::cds::is_disc(image) {
         return None;
     }
     let set = host::cds::set_of(image)?.ok()?;
@@ -510,7 +510,7 @@ fn cds_place(set: &host::cds::Set) -> (std::path::PathBuf, bool) {
 /// Whether the image is one of the game's four CDs, all there, and patch 1.30 isn't in their
 /// unpacked copy yet, or there's no copy.
 pub(crate) fn cds_want_patch(image: &std::path::Path) -> bool {
-    host::disc::is_image(image)
+    host::cds::is_disc(image)
         && host::cds::set_of(image).is_some_and(|set| set.is_ok())
         && cds_copy(image).map_or(true, |copy| host::rtpatch::wanted(&copy.display().to_string()))
 }
@@ -627,7 +627,7 @@ pub(crate) fn playable_folder(game: &Game, chosen: &str, progress: &mut dyn FnMu
     if place.is_dir() && check_files(game, chosen).is_err() {
         place = host::cds::image_in(&place).or_else(|| host::disc::image_in(&place)).unwrap_or(place);
     }
-    if !host::disc::is_image(&place) {
+    if !host::cds::is_disc(&place) {
         return copy_read_only(game, chosen, progress);
     }
     unpack_image(game, &place, progress).map_err(|problem| {
@@ -954,6 +954,9 @@ pub struct Settings {
     /// size, unless chosen (`host::aspect::DEFAULT`), from the launcher's *Aspect ratio* row.
     pub aspect: usize,
     pub fullscreen: bool,
+    /// Whether each pixel of the picture is one of the screen's, with black around it, instead of
+    /// the picture as large as the window or display (the launcher's *Scaling*).
+    pub one_to_one: bool,
     /// Whether each picture waits for the display's refresh, so none is torn. Off by default.
     pub vsync: bool,
     /// Whether Glide is drawn by the processor, only as `--drawing=processor` asks: the
@@ -1025,7 +1028,7 @@ pub fn anisotropy_step(wanted: u32) -> u32 {
     [16, 8, 4, 2].into_iter().find(|&step| wanted >= step).unwrap_or(1)
 }
 
-/// Reads `[folder] [--height=480 to 2880, the nearest the aspect offers] [--scale=N, the same as 480·N] [--aspect=4:3|16:10|16:9|21:9|auto, auto the display's own size, 4:3 when only a size is given] [--fullscreen] [--vsync=on|off] [--drawing=processor|card] [--renderer=NAME] [--language=NAME]
+/// Reads `[folder] [--height=480 to 2880, the nearest the aspect offers] [--scale=N, the same as 480·N] [--aspect=4:3|16:10|16:9|21:9|auto, auto the display's own size, 4:3 when only a size is given] [--fullscreen] [--scaling=fit|1:1] [--vsync=on|off] [--drawing=processor|card] [--renderer=NAME] [--language=NAME]
 /// [--frame-rate=60|30] [--midi-music=soundfont|fm] [--crouch-toggle=on|off] [--controls=classic|modern] [--mouse-look-up-down=on|off] [--mod-off=NAME] [--mod-on=NAME] [--add-patch=FILE] [--play] [game switches]`.
 pub(crate) fn settings_from_arguments(game: &Game, arguments: &[String]) -> Settings {
     let has = |wanted: &str| arguments.iter().any(|argument| argument.eq_ignore_ascii_case(wanted));
@@ -1043,6 +1046,7 @@ pub(crate) fn settings_from_arguments(game: &Game, arguments: &[String]) -> Sett
         height,
         aspect: arguments.iter().find_map(|argument| host::aspect::index_of(argument.strip_prefix("--aspect=")?)).unwrap_or(unshaped),
         fullscreen: has("--fullscreen"),
+        one_to_one: has("--scaling=1:1"),
         // Off unless asked for or saved: the launcher's VSync row and the F7 hotkey turn it on
         // (user, 2026-12-11; it was on by default before).
         vsync: has("--vsync=on"),
@@ -1111,6 +1115,9 @@ pub fn run(game: &'static Game) {
     std::env::set_var("RECOMP_ASPECT", host::aspect::NAMES[aspect.min(host::aspect::NAMES.len() - 1)]);
     if settings.fullscreen {
         std::env::set_var("RECOMP_FULLSCREEN", "1");
+    }
+    if settings.one_to_one {
+        std::env::set_var("RECOMP_SCALING", "1:1");
     }
     // Only ever set: the player's own RECOMP_NO_VSYNC wins, as it does for tests.
     if !settings.vsync {

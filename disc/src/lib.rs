@@ -5,6 +5,7 @@
 //!   by file, so a player can hand a port their disc instead of installing it.
 //! - A real drive reads like an image: `/dev/sr0` on Linux, `\\.\D:` on
 //!   Windows. A mounted disc's folder leads to its drive (`drive_of`).
+//! - A folder a disc was unpacked into reads like one too (`Disc::of`).
 //! - A game folder that can't be written to, such as a disc, is copied whole
 //!   (`copy_folder`), since games save beside their files.
 //!
@@ -35,11 +36,44 @@ const ESCAPES: usize = 88;
 const DEEPEST: usize = 16;
 
 pub struct Disc {
-    file: File,
+    source: Source,
     sector: u64,
     skip: u64,
     /// The root folder of the long (Joliet) names, once `use_long_names` found it.
     long_root: Option<(u64, u64)>,
+}
+
+/// Where a disc's files come from.
+enum Source {
+    Image(File),
+    /// A folder's files: the path from its top, where it is, and its size. An
+    /// entry's `sector` is its place in this list.
+    Folder(Vec<(String, PathBuf, u64)>),
+}
+
+/// A name as a disc has it, without the version ISO 9660 adds (`;1`) and the dot it puts
+/// after a name with no extension. Some unpackers leave both.
+fn disc_name(name: &str) -> String {
+    name.split(';').next().unwrap_or_default().trim_end_matches('.').to_string()
+}
+
+/// Every file below `folder`, as `Disc::of` lists it.
+fn list_folder(folder: &Path, from_top: String, depth: usize, found: &mut Vec<(String, PathBuf, u64)>) -> std::io::Result<()> {
+    for entry in std::fs::read_dir(folder)? {
+        let entry = entry?;
+        let name = disc_name(&entry.file_name().to_string_lossy());
+        if name.is_empty() {
+            continue;
+        }
+        let path = if from_top.is_empty() { name } else { format!("{from_top}/{name}") };
+        let meta = std::fs::metadata(entry.path())?;
+        if !meta.is_dir() {
+            found.push((path, entry.path(), meta.len()));
+        } else if depth < DEEPEST {
+            list_folder(&entry.path(), path, depth + 1, found)?;
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone, Debug)]
@@ -187,6 +221,19 @@ fn data_file(path: &Path) -> PathBuf {
 }
 
 impl Disc {
+    /// A disc as the player has it: an image or a drive, or a folder it was
+    /// unpacked into, whose files are then the disc's. A port asks this only
+    /// for a folder it knows is a disc's: every file below it is listed.
+    pub fn of(path: &Path) -> Result<Disc, String> {
+        if !path.is_dir() {
+            return Disc::open(path);
+        }
+        let mut files = Vec::new();
+        list_folder(path, String::new(), 0, &mut files).map_err(|error| format!("{} can't be read: {error}", path.display()))?;
+        files.sort_by(|one: &(String, PathBuf, u64), other| one.0.cmp(&other.0));
+        Ok(Disc { source: Source::Folder(files), sector: LOGICAL, skip: 0, long_root: None })
+    }
+
     pub fn open(path: &Path) -> Result<Disc, String> {
         let data = data_file(path);
         let mut file = File::open(&data).map_err(|error| format!("{} can't be opened: {error}", data.display()))?;
@@ -198,7 +245,7 @@ impl Disc {
             let mut whole = vec![0u8; sector as usize];
             let found = file.seek(SeekFrom::Start(DESCRIPTOR_SECTOR * sector)).is_ok() && file.read_exact(&mut whole).is_ok();
             if found && &whole[skip as usize + 1..skip as usize + 6] == b"CD001" {
-                return Ok(Disc { file, sector, skip, long_root: None });
+                return Ok(Disc { source: Source::Image(file), sector, skip, long_root: None });
             }
         }
         Err(format!("{} isn't a CD image this can read", data.display()))
@@ -206,8 +253,17 @@ impl Disc {
 
     /// One logical sector's data, read whole.
     fn read_sector(&mut self, sector: u64, whole: &mut [u8; LOGICAL as usize]) -> std::io::Result<()> {
-        self.file.seek(SeekFrom::Start(sector * self.sector + self.skip))?;
-        self.file.read_exact(whole)
+        let Source::Image(file) = &mut self.source else { return Err(std::io::ErrorKind::Unsupported.into()) };
+        file.seek(SeekFrom::Start(sector * self.sector + self.skip))?;
+        file.read_exact(whole)
+    }
+
+    /// Where a folder's entry is, or none for an image's.
+    fn file_of(&self, entry: &Entry) -> Option<&Path> {
+        match &self.source {
+            Source::Image(_) => None,
+            Source::Folder(files) => files.get(entry.sector as usize).map(|(_, path, _)| path.as_path()),
+        }
     }
 
     fn read_sectors(&mut self, mut sector: u64, size: u64) -> std::io::Result<Vec<u8>> {
@@ -223,18 +279,27 @@ impl Disc {
     }
 
     pub fn read(&mut self, entry: &Entry) -> std::io::Result<Vec<u8>> {
-        self.read_sectors(entry.sector, entry.size)
+        let Some(path) = self.file_of(entry) else { return self.read_sectors(entry.sector, entry.size) };
+        let data = std::fs::read(path)?;
+        // As much as was listed, as an image that ends early is refused.
+        if data.len() as u64 != entry.size {
+            return Err(std::io::ErrorKind::UnexpectedEof.into());
+        }
+        Ok(data)
     }
 
     /// One file of the disc, to read a part at a time, such as an installer's
     /// cabinet too big to read whole.
     pub fn open_entry(self, entry: &Entry) -> DiscFile {
-        DiscFile { disc: self, entry: entry.clone(), at: 0 }
+        DiscFile { disc: self, entry: entry.clone(), at: 0, file: None }
     }
 
     /// Every file on the disc, by its short names unless `use_long_names` was
     /// asked for.
     pub fn files(&mut self) -> Vec<Entry> {
+        if let Source::Folder(files) = &self.source {
+            return files.iter().enumerate().map(|(at, (path, _, size))| Entry { path: path.clone(), sector: at as u64, size: *size }).collect();
+        }
         let mut found = Vec::new();
         let root = self.long_root.or_else(|| {
             let descriptor = self.read_sectors(DESCRIPTOR_SECTOR, LOGICAL).ok()?;
@@ -251,6 +316,7 @@ impl Disc {
     /// short name unlike its long one, such as `CU~00001` for `Cuts`. Not for
     /// a DOS game, which sees the short names.
     pub fn use_long_names(&mut self) -> bool {
+        // A folder's names are the ones it was unpacked with.
         // The volume descriptors follow each other, up to the closing one.
         for sector in DESCRIPTOR_SECTOR..DESCRIPTOR_SECTOR + 16 {
             let Ok(descriptor) = self.read_sectors(sector, LOGICAL) else { break };
@@ -294,7 +360,7 @@ impl Disc {
             } else {
                 name.iter().map(|&byte| byte as char).collect()
             };
-            let text = text.split(';').next().unwrap_or_default().trim_end_matches('.').to_string();
+            let text = disc_name(&text);
             // Names come from the image, and mustn't lead out of a folder,
             // nor name a drive on Windows.
             if text.is_empty() || text == ".." || text.contains(['/', '\\', ':', '\0']) {
@@ -318,12 +384,24 @@ pub struct DiscFile {
     disc: Disc,
     entry: Entry,
     at: u64,
+    /// A folder's file, once opened.
+    file: Option<File>,
 }
 
 impl Read for DiscFile {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         if self.at >= self.entry.size {
             return Ok(0);
+        }
+        if self.file.is_none() {
+            self.file = self.disc.file_of(&self.entry).map(File::open).transpose()?;
+        }
+        if let Some(file) = &mut self.file {
+            let count = (out.len() as u64).min(self.entry.size - self.at) as usize;
+            file.seek(SeekFrom::Start(self.at))?;
+            let count = file.read(&mut out[..count])?;
+            self.at += count as u64;
+            return Ok(count);
         }
         // Up to the sector's end: in a raw image more than data follows it.
         // The sector is read whole, as a drive needs, and the part taken.
@@ -594,6 +672,57 @@ mod tests {
         let mut disc = Disc::open(&plain).unwrap();
         assert!(!disc.use_long_names());
         assert_eq!(names(&mut disc), ["GAME.EXE", "DATA/LEVEL.DAT"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A disc unpacked by hand into a folder reads like the disc it came from.
+    #[test]
+    fn a_folder_reads_like_a_disc() {
+        let dir = scratch("folder");
+        let iso = dir.join("game.iso");
+        std::fs::write(&iso, image(2048, 0)).unwrap();
+        let folder = dir.join("unpacked");
+        unpack(&iso, &folder, &mut |_, _| {}).unwrap();
+
+        let mut disc = Disc::of(&folder).unwrap();
+        assert!(!disc.use_long_names());
+        let files = disc.files();
+        assert_eq!(files.iter().map(|entry| (entry.path.as_str(), entry.size)).collect::<Vec<_>>(), [("DATA/LEVEL.DAT", 3000), ("GAME.EXE", 3)]);
+        assert_eq!(disc.read(&files[1]).unwrap(), b"abc");
+        let mut part = disc.open_entry(&files[0]);
+        part.seek(SeekFrom::Start(2047)).unwrap();
+        let mut bytes = [0u8; 3];
+        part.read_exact(&mut bytes).unwrap();
+        assert_eq!(bytes, [2047u32 as u8, 2048u32 as u8, 2049u32 as u8]);
+
+        let copy = dir.join("copy");
+        unpack_disc(Disc::of(&folder).unwrap(), &copy, &mut |_, _| {}, &mut |_| Ok(())).unwrap();
+        assert_eq!(std::fs::read(copy.join("DATA/LEVEL.DAT")).unwrap().len(), 3000);
+        // A file that changed since it was listed isn't half read.
+        let mut disc = Disc::of(&folder).unwrap();
+        let files = disc.files();
+        std::fs::write(folder.join("GAME.EXE"), "a").unwrap();
+        assert!(disc.read(&files[1]).is_err());
+        // An image is still an image, and a folder still isn't one to `open`.
+        assert_eq!(Disc::of(&iso).unwrap().files().len(), 2);
+        assert!(Disc::open(&folder).is_err());
+        assert!(Disc::of(&dir.join("gone")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Some unpackers leave the dot ISO 9660 puts after a name with no extension, and its
+    /// version (`HOPPER.;1`); the disc's name has neither (found 2027-01-01 with Discworld
+    /// Noir's `CD1/hopper.`, unpacked with bsdtar).
+    #[test]
+    fn a_folders_names_are_trimmed_as_a_discs_are() {
+        let dir = scratch("folder-dots");
+        std::fs::create_dir_all(dir.join("CD1")).unwrap();
+        std::fs::write(dir.join("CD1/hopper."), "abc").unwrap();
+        std::fs::write(dir.join("README.TXT;1"), "a").unwrap();
+        let mut disc = Disc::of(&dir).unwrap();
+        let files = disc.files();
+        assert_eq!(files.iter().map(|entry| entry.path.as_str()).collect::<Vec<_>>(), ["CD1/hopper", "README.TXT"]);
+        assert_eq!(disc.read(&files[0]).unwrap(), b"abc");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
